@@ -4,7 +4,7 @@ import { env } from '../env.ts'
 import { log } from '../log.ts'
 import { type Addressed, HighlighterOutput, ROUTE_INSTRUCTIONS, RouteOutput } from '../mastra/agents/highlighter.ts'
 import { rooms } from '../room/store.ts'
-import { anthropicOptions, modelId, timedCall, waited } from './model.ts'
+import { modelOptions, modelId, timedCall, waited } from './model.ts'
 import { line, liveNotes, newestFirstFit, noteText, quoted, selectionBlock } from './transcript.ts'
 
 /**
@@ -76,7 +76,7 @@ export async function highlight(mastra: Mastra, roomId: string, batch: Transcrip
     async abortSignal => {
       const res = await agent.generate(prompt, {
         structuredOutput: { schema: HighlighterOutput },
-        providerOptions: anthropicOptions(model, env.OPENROOM_HIGHLIGHTER_EFFORT),
+        providerOptions: modelOptions(model, env.OPENROOM_HIGHLIGHTER_EFFORT),
         abortSignal,
       })
       if (res.error) throw res.error
@@ -150,7 +150,7 @@ export async function routeAsk(mastra: Mastra, roomId: string, text: string, fro
         const res = await agent.generate([quoted(from, text), selectionBlock(selection)].filter(Boolean).join('\n'), {
           instructions: ROUTE_INSTRUCTIONS,
           structuredOutput: { schema: RouteOutput },
-          providerOptions: anthropicOptions(model, env.OPENROOM_HIGHLIGHTER_EFFORT),
+          providerOptions: modelOptions(model, env.OPENROOM_HIGHLIGHTER_EFFORT),
           abortSignal,
         })
         if (res.error) throw res.error

@@ -91,7 +91,8 @@ Every setting is listed, with a comment, in [`apps/agent/.env.example`](apps/age
 
 | Variable | What it does |
 | --- | --- |
-| `ANTHROPIC_API_KEY` | Claude. Without it, replays use the recorded run and real calls can't start |
+| `OPENROOM_MODEL` | One model for all four parts, e.g. `openai/gpt-6-luna` or `anthropic/claude-sonnet-5-5`. Empty = Claude (Haiku + Opus). The per-part settings below win over it |
+| `ANTHROPIC_API_KEY`, `OPENAI_API_KEY`, `GOOGLE_GENERATIVE_AI_API_KEY` | The key for the provider your models are on: only that one is needed. Without it, replays use the recorded run and real calls can't start |
 | `TEAM_PASSWORD` | The one password for the whole team. Empty = no sign-in (local only) |
 | `SESSION_SECRET` | Signs the sign-in cookie. Same value on the web app. Changing it signs everyone out |
 | `AGENT_TOKEN` | Shared secret the web app sends on every API call. Same value on the web app |
@@ -103,7 +104,7 @@ Every setting is listed, with a comment, in [`apps/agent/.env.example`](apps/age
 | `OPENROOM_SHUTDOWN_BOTS` | What a deploy does to bots in a call: `leave` (default, the meeting ends) or `stay` |
 | `RECALL_API_KEY`, `RECALL_REGION` | Recall.ai, and the region your account lives in (default `us-west-2`) |
 | `VEXA_API_URL`, `VEXA_API_KEY`, `VEXA_LANGUAGE` | Vexa, and an optional language code |
-| `OPENROOM_HIGHLIGHTER_MODEL`, `OPENROOM_HIGHLIGHTER_EFFORT` | Default `anthropic/claude-haiku-5-5`, `low` |
+| `OPENROOM_HIGHLIGHTER_MODEL`, `OPENROOM_HIGHLIGHTER_EFFORT` | Default `anthropic/claude-haiku-5-5`, `low`. Any model below can be `anthropic/…`, `openai/…` or `google/…`; the teammate's web search only works on Anthropic |
 | `OPENROOM_BOARD_MODEL`, `OPENROOM_BOARD_EFFORT`, `OPENROOM_BOARD_MS` | Default `anthropic/claude-opus-5-5`, `low`, every 25000 ms |
 | `OPENROOM_TEAMMATE_MODEL`, `OPENROOM_TEAMMATE_EFFORT`, `OPENROOM_TEAMMATE_MS` | Default `anthropic/claude-opus-5-5`, `low`, every 40000 ms |
 | `OPENROOM_TEAMMATE` | `on` or `off` |
@@ -147,7 +148,7 @@ railway domain --service web
 railway variable set --service web NEXT_PUBLIC_TLDRAW_LICENSE_KEY=…
 ```
 
-The web service takes `TEAM_PASSWORD`, `SESSION_SECRET` and `AGENT_TOKEN` from the agent by reference. In production the agent won't start without `ANTHROPIC_API_KEY`, `TEAM_PASSWORD`, `SESSION_SECRET` and `PUBLIC_BOARD_URL`, and the web app answers 503 without the password and secret. Everyone signs in once with the team password, including people who open the link from the Meet chat.
+The web service takes `TEAM_PASSWORD`, `SESSION_SECRET` and `AGENT_TOKEN` from the agent by reference. In production the agent won't start without the API key of the models you chose, `TEAM_PASSWORD`, `SESSION_SECRET` and `PUBLIC_BOARD_URL`, and the web app answers 503 without the password and secret. Everyone signs in once with the team password, including people who open the link from the Meet chat.
 
 **tldraw needs a licence key in production.** Without one, the canvas disappears after 5 seconds on a real domain. Get one at [tldraw.dev/pricing](https://tldraw.dev/pricing). The key is tied to your domain, so create the domain first. The key is read at build time: redeploy web after you set it.
 

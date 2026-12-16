@@ -1,0 +1,64 @@
+# openroom on Coolify (or any Docker host): two services from this repo.
+#   web   – public (give it the domain), port 3000
+#   agent – private, reached by web over the compose network; meetings saved in the openroom-data volume
+# Set the ${...} variables in Coolify. See apps/agent/.env.example and apps/web/.env.example.
+services:
+  agent:
+    build:
+      context: .
+      target: agent
+    environment:
+      NODE_ENV: production
+      PORT: 4111
+      SYNC_PORT: 4112
+      MASTRA_HOST: 0.0.0.0
+      OPENROOM_DATA_DIR: /data
+      OPENROOM_SCRIPTS_DIR: /app/apps/agent/scripts
+      PUBLIC_BOARD_URL: ${PUBLIC_BOARD_URL}
+      TEAM_PASSWORD: ${TEAM_PASSWORD}
+      SESSION_SECRET: ${SESSION_SECRET}
+      AGENT_TOKEN: ${AGENT_TOKEN}
+      OPENROOM_MODEL: ${OPENROOM_MODEL:-}
+      ANTHROPIC_API_KEY: ${ANTHROPIC_API_KEY:-}
+      OPENAI_API_KEY: ${OPENAI_API_KEY:-}
+      GOOGLE_GENERATIVE_AI_API_KEY: ${GOOGLE_GENERATIVE_AI_API_KEY:-}
+      OPENROOM_MEETING_BOT: ${OPENROOM_MEETING_BOT:-}
+      RECALL_API_KEY: ${RECALL_API_KEY:-}
+      RECALL_REGION: ${RECALL_REGION:-}
+      VEXA_API_URL: ${VEXA_API_URL:-}
+      VEXA_API_KEY: ${VEXA_API_KEY:-}
+      OPENROOM_TEAMMATE: ${OPENROOM_TEAMMATE:-on}
+    volumes:
+      - openroom-data:/data
+    healthcheck:
+      test: ["CMD", "node", "-e", "fetch('http://127.0.0.1:4111/health').then(r=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))"]
+      interval: 15s
+      timeout: 5s
+      retries: 10
+      start_period: 30s
+
+  web:
+    build:
+      context: .
+      target: web
+      args:
+        AGENT_INTERNAL_URL: http://agent:4111
+        SYNC_INTERNAL_URL: http://agent:4112
+        NEXT_PUBLIC_TLDRAW_LICENSE_KEY: ${NEXT_PUBLIC_TLDRAW_LICENSE_KEY:-}
+    environment:
+      PORT: 3000
+      TEAM_PASSWORD: ${TEAM_PASSWORD}
+      SESSION_SECRET: ${SESSION_SECRET}
+      AGENT_TOKEN: ${AGENT_TOKEN}
+    depends_on:
+      agent:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD", "node", "-e", "fetch('http://127.0.0.1:3000/login').then(r=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))"]
+      interval: 15s
+      timeout: 5s
+      retries: 10
+      start_period: 30s
+
+volumes:
+  openroom-data:

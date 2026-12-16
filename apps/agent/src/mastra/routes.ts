@@ -3,7 +3,7 @@ import { registerApiRoute, type MiddlewareHandler } from '@mastra/core/server'
 import { AskBody, CreateRoomBody, type RoomEvent } from '@openroom/shared'
 import type { z } from 'zod'
 import { closeCanvas, syncListening } from '../canvas/server.ts'
-import { env } from '../env.ts'
+import { env, modelsReady } from '../env.ts'
 import { errorText, log } from '../log.ts'
 import { RecallMeeting, recallTokenOk } from '../meeting/recall.ts'
 import { StartError } from '../meeting/types.ts'
@@ -63,7 +63,7 @@ export const routes = [
   registerApiRoute('/ready', {
     method: 'GET',
     handler: async c => {
-      const checks = { sync: syncListening(), storage: storageWritable(), anthropicKey: Boolean(env.ANTHROPIC_API_KEY) }
+      const checks = { sync: syncListening(), storage: storageWritable(), modelKeys: modelsReady() }
       const ok = Object.values(checks).every(Boolean)
       return c.json({ ok, ...checks }, ok ? 200 : 503)
     },

@@ -15,7 +15,7 @@ import { defineRailway, preserve, project, service, volume } from 'railway/iac'
  *     SESSION_SECRET=$(openssl rand -hex 32) AGENT_TOKEN=$(openssl rand -hex 32) [RECALL_API_KEY=… RECALL_REGION=…]
  *   railway variable set --service web NEXT_PUBLIC_TLDRAW_LICENSE_KEY=…
  * The web service takes TEAM_PASSWORD, SESSION_SECRET and AGENT_TOKEN from the agent by reference.
- * The agent refuses to start in production without ANTHROPIC_API_KEY, TEAM_PASSWORD,
+ * The agent refuses to start in production without the key of the chosen models, TEAM_PASSWORD,
  * SESSION_SECRET and PUBLIC_BOARD_URL (apps/agent/src/env.ts).
  */
 export default defineRailway(() => {
@@ -35,6 +35,10 @@ export default defineRailway(() => {
       // the link the bot posts in the meeting chat
       PUBLIC_BOARD_URL: 'https://${{web.RAILWAY_PUBLIC_DOMAIN}}',
       ANTHROPIC_API_KEY: preserve(),
+      OPENAI_API_KEY: preserve(),
+      GOOGLE_GENERATIVE_AI_API_KEY: preserve(),
+      // one model for all four parts, e.g. openai/gpt-6-luna; empty = Claude
+      OPENROOM_MODEL: preserve(),
       TEAM_PASSWORD: preserve(),
       // signs session cookies (shared with web); rotating it signs everyone out
       SESSION_SECRET: preserve(),

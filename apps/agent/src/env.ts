@@ -25,7 +25,10 @@ const Env = z.object({
   OPENROOM_DATA_DIR: z.preprocess(blank, z.string().default('.data')),
   OPENROOM_SCRIPTS_DIR: str(),
 
+  // keys for the model providers; only the ones the four models use are needed
   ANTHROPIC_API_KEY: str(),
+  OPENAI_API_KEY: str(),
+  GOOGLE_GENERATIVE_AI_API_KEY: str(),
   PUBLIC_BOARD_URL: z.preprocess(blank, z.url().default('http://localhost:3000')),
 
   // who may use the app
@@ -61,9 +64,14 @@ const Env = z.object({
 export type Env = z.infer<typeof Env>
 
 export function parseEnv(raw: NodeJS.ProcessEnv): Env {
+  // OPENROOM_MODEL sets all four models at once; a per-part setting wins over it
+  const all = raw.OPENROOM_MODEL?.trim() || undefined
   const parsed = Env.safeParse({
     ...raw,
-    OPENROOM_HIGHLIGHTER_MODEL: raw.OPENROOM_HIGHLIGHTER_MODEL || raw.OPENROOM_NOTES_MODEL,
+    OPENROOM_HIGHLIGHTER_MODEL: raw.OPENROOM_HIGHLIGHTER_MODEL || raw.OPENROOM_NOTES_MODEL || all,
+    OPENROOM_BOARD_MODEL: raw.OPENROOM_BOARD_MODEL || all,
+    OPENROOM_TEAMMATE_MODEL: raw.OPENROOM_TEAMMATE_MODEL || all,
+    OPENROOM_NOTES_WRITER_MODEL: raw.OPENROOM_NOTES_WRITER_MODEL || all,
     OPENROOM_HIGHLIGHTER_EFFORT: raw.OPENROOM_HIGHLIGHTER_EFFORT || raw.OPENROOM_NOTES_EFFORT,
     OPENROOM_BOARD_MS: raw.OPENROOM_BOARD_MS || raw.OPENROOM_SLOW_LOOP_MS,
   })
@@ -73,10 +81,17 @@ export function parseEnv(raw: NodeJS.ProcessEnv): Env {
   }
   const env = parsed.data
   const missing: string[] = []
-  // In production the app must never start open, or without a way to reach Claude.
+  const unknown = models(env).filter(m => !(providerOf(m) in PROVIDER_KEYS))
+  if (unknown.length) {
+    throw new Error(
+      `[openroom] Unsupported model provider in ${unknown.join(', ')}. Use ${Object.keys(PROVIDER_KEYS).map(p => `${p}/…`).join(', ')}.`,
+    )
+  }
+  // In production the app must never start open, or without a way to reach its models.
   // (`mastra dev` runs the server with NODE_ENV=production too, and MASTRA_DEV=true.)
   if (env.NODE_ENV === 'production' && raw.MASTRA_DEV !== 'true') {
-    for (const key of ['ANTHROPIC_API_KEY', 'TEAM_PASSWORD', 'SESSION_SECRET'] as const) if (!env[key]) missing.push(key)
+    missing.push(...missingModelKeys(env))
+    for (const key of ['TEAM_PASSWORD', 'SESSION_SECRET'] as const) if (!env[key]) missing.push(key)
     if (!raw.PUBLIC_BOARD_URL) missing.push('PUBLIC_BOARD_URL')
   }
   // a password without a signing secret would leave nobody able to sign in
@@ -87,7 +102,35 @@ export function parseEnv(raw: NodeJS.ProcessEnv): Env {
   return env
 }
 
+/** The API key each model provider needs (Mastra's model router reads these). */
+export const PROVIDER_KEYS = {
+  anthropic: 'ANTHROPIC_API_KEY',
+  openai: 'OPENAI_API_KEY',
+  google: 'GOOGLE_GENERATIVE_AI_API_KEY',
+} as const
+export type Provider = keyof typeof PROVIDER_KEYS
+
+/** "openai/gpt-6-luna" → "openai" */
+export const providerOf = (model: string) => model.split('/')[0] as Provider
+
+/** The four models the app is set to use. */
+const models = (e: Env) => [
+  e.OPENROOM_HIGHLIGHTER_MODEL,
+  e.OPENROOM_BOARD_MODEL,
+  e.OPENROOM_TEAMMATE_MODEL,
+  e.OPENROOM_NOTES_WRITER_MODEL,
+]
+
+/** The provider keys the configured models need but aren't set, e.g. ["OPENAI_API_KEY"]. */
+export function missingModelKeys(e: Env): string[] {
+  const needed = new Set(models(e).map(m => PROVIDER_KEYS[providerOf(m)]))
+  return [...needed].filter(key => !e[key])
+}
+
 export const env = parseEnv(process.env)
+
+/** Whether every configured model has its key, so live loops can run. */
+export const modelsReady = () => missingModelKeys(env).length === 0
 
 /** Which bot joins real calls: the explicit choice, else the one that is set up, else none. */
 export function meetingBot(): 'recall' | 'vexa' | undefined {

@@ -79,7 +79,7 @@ async function startServer() {
     if (ready?.ok) return
     if (ready?.status === 503) {
       const body = (await ready.json()) as Record<string, boolean>
-      if (body.sync && body.storage && !body.anthropicKey) throw new Error('No ANTHROPIC_API_KEY: the live run needs one')
+      if (body.sync && body.storage && !body.modelKeys) throw new Error('No API key for the configured models: the live run needs one')
     }
     await sleep(1000)
   }

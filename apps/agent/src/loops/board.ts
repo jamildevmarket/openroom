@@ -4,7 +4,7 @@ import type { Note } from '@openroom/shared'
 import { env } from '../env.ts'
 import type { BoardRequestContext } from '../mastra/tools/board-tools.ts'
 import { rooms } from '../room/store.ts'
-import { anthropicOptions, modelId, timedCall, waited } from './model.ts'
+import { modelOptions, modelId, timedCall, waited } from './model.ts'
 import { liveNotes, newestFirstFit, noteText, quoted, selectionBlock, text, today, transcriptParts } from './transcript.ts'
 import type { Ask } from './types.ts'
 
@@ -83,7 +83,7 @@ export async function runBoardAgent(mastra: Mastra, roomId: string, ask?: Ask) {
       const stream = await agent.stream([{ role: 'user', content }], {
         requestContext,
         maxSteps: 24,
-        providerOptions: anthropicOptions(model, env.OPENROOM_BOARD_EFFORT),
+        providerOptions: modelOptions(model, env.OPENROOM_BOARD_EFFORT),
         abortSignal,
       })
       // ── apply: the tools edit the room as they're called; we just show it ──

@@ -1,0 +1,11 @@
+**/node_modules
+**/.next
+**/.mastra
+**/.data
+**/.env
+**/.env.local
+.git
+docs
+video
+research
+apps/agent/scripts/local

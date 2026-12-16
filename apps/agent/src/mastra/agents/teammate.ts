@@ -3,7 +3,7 @@ import type { RequestContext } from '@mastra/core/request-context'
 import { createTool } from '@mastra/core/tools'
 import { z } from 'zod'
 import { SuggestionKind, type Suggestion } from '@openroom/shared'
-import { env } from '../../env.ts'
+import { env, providerOf } from '../../env.ts'
 import { rooms } from '../../room/store.ts'
 
 /**
@@ -169,5 +169,6 @@ answer.
 `,
     providerOptions: { anthropic: { cacheControl: { type: 'ephemeral' } } },
   },
-  tools: { web_search: webSearch, suggest },
+  // web search is Anthropic's tool, so other providers run without it (no "fact" messages)
+  tools: providerOf(env.OPENROOM_TEAMMATE_MODEL) === 'anthropic' ? { web_search: webSearch, suggest } : { suggest },
 })

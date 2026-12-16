@@ -3,7 +3,7 @@ import { ownerDue, type Room, type SummaryContent, type SummaryItem } from '@ope
 import { env } from '../env.ts'
 import { errorText, log, runId, usageFields } from '../log.ts'
 import { NotesWriterOutput } from '../mastra/agents/notes-writer.ts'
-import { anthropicOptions, failureReason, modelId } from './model.ts'
+import { modelOptions, failureReason, modelId } from './model.ts'
 import { line, liveNotes, noteText } from './transcript.ts'
 
 /**
@@ -37,7 +37,7 @@ export async function writeSummary(mastra: Mastra, room: Room): Promise<{ conten
   try {
     const res = await agent.generate(prompt(room), {
       structuredOutput: { schema: NotesWriterOutput },
-      providerOptions: anthropicOptions(model, env.OPENROOM_NOTES_WRITER_EFFORT),
+      providerOptions: modelOptions(model, env.OPENROOM_NOTES_WRITER_EFFORT),
       abortSignal: AbortSignal.timeout(NOTES_WRITER_TIMEOUT_MS),
     })
     if (res.error) throw res.error

@@ -1,4 +1,4 @@
-import type { Effort } from '../env.ts'
+import { type Effort, providerOf } from '../env.ts'
 import { errorText, log, runId, usageFields } from '../log.ts'
 
 /**
@@ -13,18 +13,28 @@ export const TIMEOUT_MS = {
 } as const
 
 /**
- * Anthropic options for a call. Opus and Sonnet get the server-side fallback:
- * if a safety classifier declines a request, it's retried on another model
- * instead of the board silently not updating. Haiku has no server-side fallback.
+ * Provider options for a call, for whichever provider the model is on.
+ * Claude: effort, and for Opus and Sonnet the server-side fallback (if a safety
+ * classifier declines a request, it's retried on another model instead of the
+ * board silently not updating; Haiku has no server-side fallback).
+ * OpenAI: reasoning effort (it has no "max", so max becomes xhigh).
+ * Google: the provider's defaults.
  */
-export const anthropicOptions = (model: string, effort: Effort) => ({
-  anthropic: {
-    effort,
-    ...(/haiku/.test(model) ? {} : { fallbacks: 'default' as const, anthropicBeta: ['server-side-fallback-2026-07-01'] }),
-  },
-})
+export function modelOptions(model: string, effort: Effort): Record<string, Record<string, string | string[]>> {
+  const provider = providerOf(model)
+  if (provider === 'anthropic') {
+    return {
+      anthropic: {
+        effort,
+        ...(/haiku/.test(model) ? {} : { fallbacks: 'default' as const, anthropicBeta: ['server-side-fallback-2026-07-01'] }),
+      },
+    }
+  }
+  if (provider === 'openai') return { openai: { reasoningEffort: effort === 'max' ? 'xhigh' : effort } }
+  return {}
+}
 
-/** The model id an agent is set to ("anthropic/claude-opus-5-5"). */
+/** The model id an agent is set to ("anthropic/claude-opus-5-5", "openai/gpt-6-luna"). */
 export async function modelId(agent: { getModel(): Promise<{ modelId: string }> | { modelId: string } }) {
   return String((await agent.getModel()).modelId)
 }

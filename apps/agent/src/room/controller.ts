@@ -2,7 +2,7 @@ import { randomUUID } from 'node:crypto'
 import type { Mastra } from '@mastra/core'
 import type { CreateRoomBody, Room, TranscriptSegment } from '@openroom/shared'
 import { closeCanvas, openCanvas, retireClaude } from '../canvas/server.ts'
-import { env, meetingBot } from '../env.ts'
+import { env, meetingBot, missingModelKeys, modelsReady } from '../env.ts'
 import { errorText, log } from '../log.ts'
 import { runBoardAgent } from '../loops/board.ts'
 import { highlight, routeAsk, tooShort } from '../loops/highlighter.ts'
@@ -472,7 +472,7 @@ async function prepare(body: CreateRoomBody, hasKey: boolean) {
     const { lines, meetingDate } = await loadScript(body.script)
     const scripted = body.agent === 'scripted' || !hasKey
     if (scripted && body.agent !== 'scripted') {
-      console.warn('[openroom] No ANTHROPIC_API_KEY: replaying the scripted agent run for this mock meeting.')
+      console.warn(`[openroom] No ${missingModelKeys(env).join(', ')}: replaying the scripted agent run for this mock meeting.`)
     }
     const agent = scripted ? await ScriptedAgent.load(body.script) : undefined
     return {
@@ -487,7 +487,7 @@ async function prepare(body: CreateRoomBody, hasKey: boolean) {
   const configured = (kind: 'recall' | 'vexa') => (kind === 'recall' ? Boolean(env.RECALL_API_KEY) : Boolean(env.VEXA_API_URL))
   const kind = env.OPENROOM_MEETING_BOT ?? (configured(requested) ? requested : meetingBot())
   if (!kind) throw new StartError('No meeting bot is set up on the server (RECALL_API_KEY or VEXA_API_URL)', 503)
-  if (!hasKey) throw new StartError('Claude isn’t set up on the server (ANTHROPIC_API_KEY)', 503)
+  if (!hasKey) throw new StartError(`The AI models aren’t set up on the server (${missingModelKeys(env).join(', ')})`, 503)
   const url = body.meetingUrl
   if (!url) throw new StartError('A Google Meet link is required')
   return {
@@ -505,7 +505,7 @@ async function prepare(body: CreateRoomBody, hasKey: boolean) {
  * bot, canvas, saved room), so a failed start leaves nothing behind.
  */
 export async function openRoom(mastra: Mastra, body: CreateRoomBody) {
-  const plan = await prepare(body, Boolean(env.ANTHROPIC_API_KEY))
+  const plan = await prepare(body, modelsReady())
   const room = rooms.create({
     title: body.title || 'Untitled meeting',
     meetingUrl: body.meetingUrl,

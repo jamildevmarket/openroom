@@ -5,7 +5,7 @@ import { env } from '../env.ts'
 import { log } from '../log.ts'
 import type { TeammateRequestContext } from '../mastra/agents/teammate.ts'
 import { rooms } from '../room/store.ts'
-import { anthropicOptions, modelId, timedCall, waited } from './model.ts'
+import { modelOptions, modelId, timedCall, waited } from './model.ts'
 import { liveNotes, newestFirstFit, noteText, quoted, selectionBlock, text, today, transcriptParts } from './transcript.ts'
 import type { Ask } from './types.ts'
 
@@ -90,7 +90,7 @@ export async function runTeammate(
       const stream = await agent.stream([{ role: 'user', content }], {
         requestContext,
         maxSteps: 6,
-        providerOptions: anthropicOptions(model, env.OPENROOM_TEAMMATE_EFFORT),
+        providerOptions: modelOptions(model, env.OPENROOM_TEAMMATE_EFFORT),
         abortSignal,
       })
       const tools: string[] = []
