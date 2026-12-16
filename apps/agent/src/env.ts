@@ -40,6 +40,10 @@ const Env = z.object({
   OPENROOM_MEETING_BOT: z.preprocess(blank, z.enum(['recall', 'vexa']).optional()),
   RECALL_API_KEY: str(),
   RECALL_REGION: z.preprocess(blank, z.enum(['us-west-2', 'us-east-1', 'eu-central-1', 'ap-northeast-1']).default('us-west-2')),
+  /** where Recall posts transcript lines, when it can't use PUBLIC_BOARD_URL (e.g. a host behind Cloudflare's bot protection) */
+  RECALL_WEBHOOK_URL: z.preprocess(blank, z.url().optional()),
+  /** Deepgram language: multi (several languages mixed), or one language such as ar, en, tr */
+  OPENROOM_TRANSCRIPT_LANGUAGE: z.preprocess(blank, z.string().trim().default('multi')),
   VEXA_API_URL: z.preprocess(blank, z.url().optional()),
   VEXA_API_KEY: str(),
   VEXA_LANGUAGE: str(),

@@ -103,6 +103,8 @@ Every setting is listed, with a comment, in [`apps/agent/.env.example`](apps/age
 | `OPENROOM_MEETING_BOT` | `recall` or `vexa`. Empty = whichever one is set up |
 | `OPENROOM_SHUTDOWN_BOTS` | What a deploy does to bots in a call: `leave` (default, the meeting ends) or `stay` |
 | `RECALL_API_KEY`, `RECALL_REGION` | Recall.ai, and the region your account lives in (default `us-west-2`) |
+| `RECALL_WEBHOOK_URL` | Where Recall posts transcript lines, if not `PUBLIC_BOARD_URL`. Needed when the domain is behind Cloudflare's bot protection, which blocks Recall (HTTP 403) |
+| `OPENROOM_TRANSCRIPT_LANGUAGE` | Deepgram language: `multi` (default, languages mixed) or one language such as `ar`, `en`, `tr` |
 | `VEXA_API_URL`, `VEXA_API_KEY`, `VEXA_LANGUAGE` | Vexa, and an optional language code |
 | `OPENROOM_HIGHLIGHTER_MODEL`, `OPENROOM_HIGHLIGHTER_EFFORT` | Default `anthropic/claude-haiku-5-5`, `low`. Any model below can be `anthropic/…`, `openai/…` or `google/…`; the teammate's web search only works on Anthropic |
 | `OPENROOM_BOARD_MODEL`, `OPENROOM_BOARD_EFFORT`, `OPENROOM_BOARD_MS` | Default `anthropic/claude-opus-5-5`, `low`, every 25000 ms |

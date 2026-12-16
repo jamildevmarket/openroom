@@ -99,7 +99,8 @@ export class RecallMeeting implements MeetingSource {
               provider: {
                 deepgram_streaming: {
                   model: 'nova-3',
-                  language: 'multi', // English and Russian, switching mid-sentence
+                  // multi: several languages, switching mid-sentence (set to ar, en, tr… for one language)
+                  language: env.OPENROOM_TRANSCRIPT_LANGUAGE,
                   interim_results: true, // words while someone is still talking
                   keyterm: ['Claude', 'openroom'], // so "Claude, …" isn't heard as "cloud"
                 },
@@ -110,7 +111,8 @@ export class RecallMeeting implements MeetingSource {
             realtime_endpoints: [
               {
                 type: 'webhook',
-                url: `${env.PUBLIC_BOARD_URL}/hooks/recall/${this.roomId}?token=${recallToken(this.roomId)}`,
+                // RECALL_WEBHOOK_URL: a host that doesn't block Recall's servers (Cloudflare's bot protection does)
+                url: `${env.RECALL_WEBHOOK_URL ?? env.PUBLIC_BOARD_URL}/hooks/recall/${this.roomId}?token=${recallToken(this.roomId)}`,
                 events: ['transcript.data', 'transcript.partial_data'],
               },
             ],
