@@ -32,7 +32,7 @@ export type SummaryAction = SummaryContent['actions'][number]
 /**
  * `room.summary`:
  *   writing  the meeting is ending and the notes are being written ("Writing the summary…")
- *   ready    the notes, written by `by` (a model id, or "replay" for a scripted run)
+ *   ready    the notes, written by `by` (a model id; "replay" on older demo replays)
  * No summary at all means use the live notes (a meeting still going, or writing failed).
  */
 export const MeetingSummary = z.discriminatedUnion('status', [

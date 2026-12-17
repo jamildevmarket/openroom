@@ -4,11 +4,9 @@ import type { TranscriptSegment } from '@openroom/shared'
 // the bots read their settings at import
 vi.hoisted(() => {
   process.env.RECALL_API_KEY = 'test-recall-key'
-  process.env.VEXA_API_URL = 'http://vexa.test'
 })
 
 const { RecallMeeting, recallToken, recallTokenOk } = await import('../src/meeting/recall.ts')
-const { VexaMeeting } = await import('../src/meeting/vexa.ts')
 
 function callbacks() {
   const segments: TranscriptSegment[] = []
@@ -29,6 +27,8 @@ const recallEvent = (event: 'transcript.data' | 'transcript.partial_data', words
 })
 
 describe('Recall events', () => {
+  afterEach(() => vi.unstubAllGlobals())
+
   const meeting = () => {
     const c = callbacks()
     return { ...c, m: new RecallMeeting(c.cb, 'meet.google.com/abc-defg-hij', 'room-1', 'bot-1') }
@@ -84,90 +84,5 @@ describe('Recall events', () => {
 
   it('refuses a link that isn’t Google Meet', () => {
     expect(() => new RecallMeeting(callbacks().cb, 'https://zoom.us/j/123', 'r')).toThrow(/Not a Google Meet link/)
-  })
-})
-
-describe('Vexa transcripts', () => {
-  afterEach(() => {
-    vi.useRealTimers()
-    vi.unstubAllGlobals()
-  })
-
-  /** A fake Vexa: /bots/status lists `running`, /transcripts returns `segments`. */
-  function fakeVexa() {
-    const state = { running: true, segments: [] as unknown[] }
-    vi.stubGlobal(
-      'fetch',
-      vi.fn(async (url: string) => {
-        const path = new URL(url).pathname
-        if (path === '/bots') return new Response('{}')
-        if (path === '/bots/status') {
-          // (no `data` field: Vexa leaves it out when there's nothing to say)
-          return Response.json({ running_bots: state.running ? [{ platform: 'google_meet', native_meeting_id: 'abc-defg-hij', status: 'active' }] : [] })
-        }
-        if (path.startsWith('/transcripts/')) return Response.json({ start_time: '2026-11-24T10:00:00', segments: state.segments })
-        return new Response('{}')
-      }),
-    )
-    return state
-  }
-
-  it('confirmed lines keep their ids and times since the call began; a revision is sent again', async () => {
-    vi.useFakeTimers()
-    const vexa = fakeVexa()
-    const { cb, segments } = callbacks()
-    const m = new VexaMeeting(cb, 'https://meet.google.com/abc-defg-hij', 'room-1')
-    await m.start()
-    const t0 = Date.parse('2026-11-24T10:00:00Z') / 1000
-    vexa.segments = [
-      { segment_id: 'v1', speaker: 'Anna', text: 'We ship Friday', start: t0 + 12.5, completed: true },
-      { speaker: 'Marcus', text: 42 }, // malformed: skipped, not the whole poll
-    ]
-    await vi.advanceTimersByTimeAsync(1000)
-    expect(segments).toEqual([{ id: 'v1', speaker: 'Anna', text: 'We ship Friday', startMs: 12_500, final: true }])
-    expect(cb.onJoined).toHaveBeenCalledTimes(1)
-    // the same again: nothing new
-    await vi.advanceTimersByTimeAsync(1000)
-    expect(segments).toHaveLength(1)
-    // revised words: sent again under the same id
-    vexa.segments = [{ segment_id: 'v1', speaker: 'Anna', text: 'We ship on Friday', start: t0 + 12.5, completed: true }]
-    await vi.advanceTimersByTimeAsync(1000)
-    expect(segments.at(-1)).toMatchObject({ id: 'v1', text: 'We ship on Friday', final: true })
-    await m.stop()
-  })
-
-  it('drafts become one live line per speaker, emptied when they’re confirmed', async () => {
-    vi.useFakeTimers()
-    const vexa = fakeVexa()
-    const { cb, segments } = callbacks()
-    const m = new VexaMeeting(cb, 'meet.google.com/abc-defg-hij', 'room-1')
-    await m.start()
-    vexa.segments = [
-      { speaker: 'Anna', text: 'we could', start: 3, completed: false },
-      { speaker: 'Anna', text: 'add a queue', start: 4, completed: false },
-    ]
-    await vi.advanceTimersByTimeAsync(1000)
-    expect(segments.at(-1)).toEqual({ id: 'live:Anna', speaker: 'Anna', text: 'we could add a queue', startMs: 3000, final: false })
-    vexa.segments = [{ segment_id: 'v2', speaker: 'Anna', text: 'We could add a queue.', start: 3, completed: true }]
-    await vi.advanceTimersByTimeAsync(1000)
-    expect(segments.slice(-2).map(s => [s.id, s.text, s.final])).toEqual([
-      ['v2', 'We could add a queue.', true],
-      ['live:Anna', '', false],
-    ])
-    await m.stop()
-  })
-
-  it('the meeting ends once the bot is missing from two status checks in a row', async () => {
-    vi.useFakeTimers()
-    const vexa = fakeVexa()
-    const { cb } = callbacks()
-    const m = new VexaMeeting(cb, 'meet.google.com/abc-defg-hij', 'room-1')
-    await m.start()
-    await vi.advanceTimersByTimeAsync(5000)
-    vexa.running = false
-    await vi.advanceTimersByTimeAsync(5000)
-    expect(cb.onEnded).not.toHaveBeenCalled()
-    await vi.advanceTimersByTimeAsync(5000)
-    expect(cb.onEnded).toHaveBeenCalledTimes(1)
   })
 })

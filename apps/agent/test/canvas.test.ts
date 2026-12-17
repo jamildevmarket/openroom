@@ -17,7 +17,7 @@ import { seg } from './helpers.ts'
  */
 
 const socketRoom = new TLSocketRoom<TLRecord>({ schema })
-const room = rooms.create({ title: 'Canvas', source: 'mock', agent: 'live', meetingUrl: undefined, meetingDate: undefined })
+const room = rooms.create({ title: 'Canvas', source: 'device', meetingUrl: undefined })
 rooms.upsertSegment(room.id, seg('s1', 'Marcus', 'We ship on Friday', 0))
 
 const claude = new ClaudeOnCanvas(socketRoom)

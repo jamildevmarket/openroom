@@ -84,8 +84,8 @@ export function selectionBlock(selection: string[] | undefined) {
 }
 
 /**
- * "Today: 2026-11-24 (Tuesday)": the meeting's own date when it has one (a
- * replay of a recorded meeting), else the real date. The weekday is spelled
+ * "Today: 2026-11-24 (Tuesday)": the meeting's own date when it has one (only
+ * older demo replays do), else the real date. The weekday is spelled
  * out so "Thursday" can be worked out without a calendar.
  */
 export function today(room: { meetingDate?: string }, now = new Date()) {

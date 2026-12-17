@@ -43,7 +43,6 @@ import {
   DropdownMenuSeparator,
   DropdownMenuTrigger,
 } from '@/components/ui/dropdown-menu'
-import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip'
 import { clock, meetingNow, toMarkdown } from '@/lib/format'
 import { endMeeting } from '@/lib/use-room'
 import { cn } from '@/lib/utils'
@@ -122,9 +121,6 @@ export function RoomHeader({ room, reconnecting, panelOpen, togglePanel, rename 
   )
 }
 
-/** A demo replay says whether Claude is live or a recording, so nobody mistakes one for the other. */
-const replayLabel = (room: Room) => (room.agent === 'scripted' ? 'Replay · recorded Claude' : 'Replay · live Claude')
-
 function MeetingStatus({ room }: { room: Room }) {
   const ended = room.status === 'ended'
   const joining = room.status === 'joining'
@@ -141,20 +137,6 @@ function MeetingStatus({ room }: { room: Room }) {
           {!ended && <span className="size-2 rounded-full bg-live" />}
           {clock(meetingNow(room.segments))}
         </span>
-      )}
-      {room.source === 'mock' && (
-        <Tooltip>
-          <TooltipTrigger asChild>
-            <Badge variant="secondary" className="hidden sm:inline-flex">
-              {replayLabel(room)}
-            </Badge>
-          </TooltipTrigger>
-          <TooltipContent>
-            {room.agent === 'scripted'
-              ? 'A recorded meeting and a recorded Claude run: the same every time'
-              : 'A recorded meeting with Claude running live: its notes, board and answers differ each run'}
-          </TooltipContent>
-        </Tooltip>
       )}
       <span
         role="status"
@@ -196,7 +178,6 @@ function MeetingMenu({ room, copyNotes, rename }: { room: Room; copyNotes: () =>
           <DropdownMenuGroup>
             <DropdownMenuLabel>Notes</DropdownMenuLabel>
             <div className="px-2 pb-2 text-sm text-muted-foreground md:hidden">
-              {room.source === 'mock' && `${replayLabel(room)} · `}
               {room.notice || STATUS[room.status].label}
               <p className="wrap-anywhere">{room.participants.join(', ')}</p>
             </div>
@@ -242,7 +223,6 @@ function MeetingMenu({ room, copyNotes, rename }: { room: Room; copyNotes: () =>
 function EndMeeting({ room, open, setOpen }: { room: Room; open: boolean; setOpen: (open: boolean) => void }) {
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState('')
-  const replay = room.source === 'mock'
 
   async function end() {
     setBusy(true)
@@ -269,11 +249,9 @@ function EndMeeting({ room, open, setOpen }: { room: Room; open: boolean; setOpe
         <AlertDialogHeader>
           <AlertDialogTitle>End this meeting?</AlertDialogTitle>
           <AlertDialogDescription>
-            {replay
-              ? 'The replay stops here. The board and notes stay.'
-              : room.source === 'device'
-                ? 'Capturing stops and Claude stops listening. The board and notes stay.'
-                : 'The bot leaves the call and Claude stops listening. The board and notes stay.'}
+            {room.source === 'device'
+              ? 'Capturing stops and Claude stops listening. The board and notes stay.'
+              : 'The bot leaves the call and Claude stops listening. The board and notes stay.'}
           </AlertDialogDescription>
         </AlertDialogHeader>
         {error && (

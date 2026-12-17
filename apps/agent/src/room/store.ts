@@ -120,7 +120,7 @@ export class RoomStore {
     this.persist?.remove(id)
   }
 
-  create(init: Pick<Room, 'title' | 'meetingUrl' | 'source' | 'agent' | 'meetingDate'>): Room {
+  create(init: Pick<Room, 'title' | 'meetingUrl' | 'source'>): Room {
     const room: Room = {
       ...init,
       id: shortId(),
@@ -214,7 +214,7 @@ export class RoomStore {
   }
 
   /**
-   * Run one board op (a tool call from the board agent, or a scripted step),
+   * Run one board op (a tool call from the board agent),
    * re-run the diagram layout if needed, broadcast, and log the activity.
    * An ended meeting's board is final: a tool call that arrives late changes nothing.
    */

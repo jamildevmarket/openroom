@@ -6,9 +6,7 @@
     "dev": "rm -rf .mastra ../../packages/shared/node_modules/.cache && OPENROOM_DATA_DIR=${OPENROOM_DATA_DIR:-$PWD/.data} mastra dev",
     "build": "mastra build",
     "start": "mastra start",
-    "typecheck": "tsc --noEmit",
-    "replay-room": "node --experimental-strip-types --no-warnings=ExperimentalWarning scripts/replay-room.ts",
-    "eval": "node --experimental-strip-types --no-warnings=ExperimentalWarning scripts/eval.ts"
+    "typecheck": "tsc --noEmit"
   },
   "dependencies": {
     "@mastra/core": "1.87.0",

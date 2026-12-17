@@ -2,15 +2,15 @@ import type { TranscriptSegment } from '@openroom/shared'
 
 /**
  * Everything openroom needs from a meeting: a transcript coming in, and one way
- * to post a message in the call's chat. Each backend (mock, Vexa, Recall)
+ * to post a message in the call's chat. Each backend (Recall, device capture)
  * implements this, so the rest of the app doesn't care how the bot got in.
  */
 export interface MeetingSource {
-  /** Join the call (or start replaying) and begin emitting segments. */
+  /** Join the call (or start capturing) and begin emitting segments. */
   start(): Promise<void>
   /**
    * Pick up a bot that is already in the call, after the server restarted.
-   * Sources that can't (the mock replay) leave this out.
+   * Sources that can't leave this out.
    */
   resume?(): Promise<void>
   /** Post a message in the meeting chat (the board link, and answers to spoken questions). */

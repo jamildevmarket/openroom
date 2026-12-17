@@ -3,8 +3,7 @@ import { DiagramNodeKind, type ActivityTarget, type Note, type Room } from '@ope
 
 /**
  * Everything the board agent can do to the board, in one place. The Mastra
- * tools (mastra/tools/board-tools.ts) and the scripted agent used for demo
- * replays both go through these ops, so a replay looks exactly like a live run.
+ * tools (mastra/tools/board-tools.ts) go through these ops.
  *
  * Each op checks its input against the room first (unknown notes, nodes or
  * transcript lines are an error the model reads and can fix), then mutates the

@@ -8,7 +8,7 @@ import { RoomStore } from '../src/room/store.ts'
 import { seg } from './helpers.ts'
 
 const newRoom = (store = new RoomStore()) => {
-  const room = store.create({ title: 'T', source: 'mock', agent: 'live', meetingUrl: undefined, meetingDate: undefined })
+  const room = store.create({ title: 'T', source: 'device', meetingUrl: undefined })
   const events: RoomEvent[] = []
   store.subscribe(room.id, e => events.push(e))
   return { store, room, events }

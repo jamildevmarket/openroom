@@ -83,8 +83,8 @@ function Workspace({ room, online }: { room: Room; online: boolean }) {
   // what had keyboard focus before "Show source" opened the panel
   const opener = useRef<HTMLElement | null>(null)
 
-  // no asking Claude once the meeting is over, or in a scripted replay
-  const askable = room.status !== 'ended' && room.agent !== 'scripted'
+  // no asking Claude once the meeting is over
+  const askable = room.status !== 'ended'
   const notes = liveNotes(room.notes)
 
   function ask() {

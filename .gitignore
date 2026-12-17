@@ -11,7 +11,7 @@ dist
 # saved meetings (local runs)
 .data/
 
-# meeting scripts made from saved meetings (pnpm replay-room): real meetings, never committed
+# meeting scripts made from saved meetings by the old replay-room tool: real meetings, never committed
 apps/agent/scripts/local/
 
 # video notes live in the video project, not here

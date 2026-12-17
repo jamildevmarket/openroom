@@ -57,12 +57,6 @@ describe('starting a meeting', () => {
     expect(closeCanvas).toHaveBeenCalledWith(vi.mocked(openCanvas).mock.calls[0][0])
   })
 
-  it('a demo that doesn’t exist is refused before anything is created', async () => {
-    const before = rooms.list().length
-    await expect(openRoom(fakeMastra().mastra, CreateRoomBody.parse({ source: 'mock', script: 'no-such-demo' }))).rejects.toThrow(/Unknown demo script/)
-    expect(rooms.list()).toHaveLength(before)
-  })
-
   it('a bot that joins saves its id, so a restart can find it', async () => {
     vi.useFakeTimers()
     fakeRecall({ 'bot-9': 'joining_call' }, 'bot-9')
@@ -71,13 +65,6 @@ describe('starting a meeting', () => {
     await getController(room.id)?.end()
     expect(rooms.get(room.id)?.status).toBe('ended')
   })
-
-  it('a replay carries the script’s meeting date', async () => {
-    vi.useFakeTimers()
-    const room = await openRoom(fakeMastra().mastra, CreateRoomBody.parse({ source: 'mock', agent: 'scripted', speed: 50 }))
-    expect(room.meetingDate).toBe('2026-11-24')
-    await getController(room.id)?.end()
-  })
 })
 
 describe('after a restart', () => {
@@ -85,7 +72,6 @@ describe('after a restart', () => {
     id: 'x',
     title: 'Saved',
     source: 'recall',
-    agent: 'live',
     status: 'listening',
     rev: 3,
     participants: ['Anna'],
@@ -107,12 +93,14 @@ describe('after a restart', () => {
     write(saved({ id: 'alive', status: 'thinking', meetingUrl: 'https://meet.google.com/abc-defg-hij', botId: 'bot-1' }))
     write(saved({ id: 'left', meetingUrl: 'https://meet.google.com/abc-defg-hij', botId: 'bot-2' }))
     write(saved({ id: 'nobot', meetingUrl: 'https://meet.google.com/abc-defg-hij' }))
-    write(saved({ id: 'replay', source: 'mock', agent: 'scripted' }))
+    // meetings from the sources openroom no longer has: a demo replay, a Vexa bot
+    write(saved({ id: 'replay', source: 'mock' }))
+    write(saved({ id: 'vexa', source: 'vexa', meetingUrl: 'https://meet.google.com/abc-defg-hij', botId: 'v-1' }))
     write(saved({ id: 'done', status: 'ended' }))
     const requests = fakeRecall({ 'bot-1': 'in_call_recording', 'bot-2': 'done' })
 
     const live = rooms.load(persist)
-    expect(live.map(r => r.id).sort()).toEqual(['alive', 'left', 'nobot', 'replay'])
+    expect(live.map(r => r.id).sort()).toEqual(['alive', 'left', 'nobot', 'replay', 'vexa'])
     const { mastra } = fakeMastra()
     for (const room of live) await reattachRoom(mastra, room)
 
@@ -123,7 +111,7 @@ describe('after a restart', () => {
     expect(openCanvas).toHaveBeenCalledWith('alive')
     expect(requests).toContain('GET /api/v1/bot/bot-1/')
     // not picked up: ended, and the header says why
-    for (const id of ['left', 'nobot', 'replay']) {
+    for (const id of ['left', 'nobot', 'replay', 'vexa']) {
       expect(getController(id)).toBeUndefined()
       expect(rooms.get(id)).toMatchObject({ status: 'ended', notice: 'Stopped when the server restarted' })
     }

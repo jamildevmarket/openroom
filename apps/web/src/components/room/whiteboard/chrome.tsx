@@ -30,7 +30,7 @@ type ChromeProps = {
   editor: Editor
   ended: boolean
   empty: boolean
-  /** set while Claude takes questions (live meeting, not a replay) */
+  /** set while Claude takes questions (a meeting that hasn't ended) */
   onAsk?: () => void
 }
 

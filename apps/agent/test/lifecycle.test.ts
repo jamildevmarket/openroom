@@ -16,7 +16,7 @@ const summary: SummaryContent = { summary: 'They chose the queue.', decisions: [
 /** A live meeting with a fake bot and fake agents, already in the call. */
 async function meeting(handlers: Parameters<typeof fakeMastra>[0] = {}) {
   const fake = fakeMastra({ notesWriter: () => summary, ...handlers })
-  const room = rooms.create({ title: 'T', source: 'recall', agent: 'live', meetingUrl: undefined, meetingDate: undefined })
+  const room = rooms.create({ title: 'T', source: 'recall', meetingUrl: undefined })
   const statuses: AgentStatus[] = []
   rooms.subscribe(room.id, e => {
     if (e.type === 'status') statuses.push(e.status)

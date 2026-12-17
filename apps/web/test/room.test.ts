@@ -12,8 +12,7 @@ const suggestion = (id: string, atMs: number): Suggestion => ({ id, atMs, kind: 
 const room = (over: Partial<Room> = {}): Room => ({
   id: 'r1',
   title: 'Launch planning',
-  source: 'mock',
-  agent: 'scripted',
+  source: 'recall',
   status: 'listening',
   rev: 0,
   participants: [],
@@ -121,7 +120,7 @@ describe('toMarkdown: the export', () => {
     const r = base()
     r.summary = {
       status: 'ready',
-      by: 'replay',
+      by: 'anthropic/claude-opus-5-5',
       createdAt: 0,
       summary: 'They chose the queue.',
       decisions: [{ text: 'Queue in front of payments', segmentIds: ['s1'] }],
@@ -157,7 +156,7 @@ describe('clock', () => {
 })
 
 describe('meetingDay', () => {
-  it('is the replayed meeting’s own day, else the day it started', () => {
+  it('is an older replay’s own day, else the day it started', () => {
     const created = new Date(2026, 11, 14, 10).getTime()
     expect(meetingDay({ createdAt: created, meetingDate: '2026-11-24' }).toDateString()).toBe(new Date(2026, 10, 24).toDateString())
     expect(meetingDay({ createdAt: created }).toDateString()).toBe(new Date(2026, 11, 14).toDateString())

@@ -44,11 +44,8 @@ export default defineRailway(() => {
       SESSION_SECRET: preserve(),
       // the web app sends it on every forwarded API call
       AGENT_TOKEN: preserve(),
-      OPENROOM_MEETING_BOT: preserve(),
       RECALL_API_KEY: preserve(),
       RECALL_REGION: preserve(),
-      VEXA_API_URL: preserve(),
-      VEXA_API_KEY: preserve(),
     },
   })
 

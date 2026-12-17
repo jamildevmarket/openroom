@@ -239,17 +239,23 @@ export type TeammateState = z.infer<typeof TeammateState>
 export const AgentStatus = z.enum(['joining', 'listening', 'thinking', 'drawing', 'ended'])
 export type AgentStatus = z.infer<typeof AgentStatus>
 
-/** mock: a replay · recall, vexa: a bot joins the call · device: a browser captures the audio, no bot */
-export const MeetingSourceKind = z.enum(['mock', 'vexa', 'recall', 'device'])
+/** recall: a bot joins the call · device: a browser captures the audio, no bot */
+export const MeetingSourceKind = z.enum(['recall', 'device'])
 export type MeetingSourceKind = z.infer<typeof MeetingSourceKind>
+
+/**
+ * What a saved meeting says it came from. Older meetings can also say vexa (a
+ * bot openroom no longer has) or mock (a demo replay, removed too); they stay
+ * readable, and a restart ends them.
+ */
+export const SavedSourceKind = z.enum(['recall', 'device', 'vexa', 'mock'])
+export type SavedSourceKind = z.infer<typeof SavedSourceKind>
 
 export const Room = z.object({
   id: z.string(),
   title: z.string(),
   meetingUrl: z.string().optional(),
-  source: MeetingSourceKind,
-  /** live = Claude; scripted = a recorded agent run (a demo replay with agent: 'scripted', or without an API key) */
-  agent: z.enum(['live', 'scripted']),
+  source: SavedSourceKind,
   /**
    * joining → listening ⇄ thinking / drawing → ended. `ended` is final: the
    * server's store refuses to leave it (apps/agent/src/room/store.ts).
@@ -275,8 +281,8 @@ export const Room = z.object({
   /** what the notes writer wrote at the end of the meeting (summary.ts); absent until then */
   summary: MeetingSummary.optional(),
   /**
-   * The day the meeting is on (YYYY-MM-DD), when it isn't today: a replay of a
-   * recorded meeting keeps its own date, so "Thursday" lands in the right week.
+   * The day the meeting is on (YYYY-MM-DD), when it isn't the day it was
+   * created: only older demo replays have it, kept so they show their own day.
    * The board agent and the teammate get it as "Today". Absent = the real date.
    */
   meetingDate: z.string().regex(/^\d{4}-\d{2}-\d{2}$/).optional(),
@@ -288,7 +294,7 @@ export type Room = z.infer<typeof Room>
 export const RoomSummary = z.object({
   id: z.string(),
   title: z.string(),
-  source: MeetingSourceKind,
+  source: SavedSourceKind,
   status: AgentStatus,
   createdAt: z.number(),
   /** how far the transcript got (ms) */
@@ -339,22 +345,12 @@ const MeetUrl = z
 
 export const CreateRoomBody = z
   .object({
-    /** Google Meet URL. Required for a bot, optional for device capture, ignored for the mock source. */
+    /** Google Meet URL. Required for a bot, optional for device capture. */
     meetingUrl: MeetUrl.optional(),
-    source: MeetingSourceKind.default('mock'),
+    source: MeetingSourceKind.default('recall'),
     title: z.string().trim().max(LIMITS.title).default('Untitled meeting'),
-    /** mock only: which script in apps/agent/scripts to replay (a file name, never a path) */
-    script: z
-      .string()
-      .regex(/^[a-z0-9-]+$/, 'A script name: lowercase letters, digits and dashes')
-      .max(80)
-      .optional(),
-    /** mock only: playback speed multiplier */
-    speed: z.number().min(0.25).max(50).optional(),
-    /** mock only: force the scripted agent even when an API key is set */
-    agent: z.enum(['live', 'scripted']).optional(),
   })
-  .refine(b => b.source === 'mock' || b.source === 'device' || b.meetingUrl, {
+  .refine(b => b.source === 'device' || b.meetingUrl, {
     message: 'A Google Meet link is required',
     path: ['meetingUrl'],
   })

@@ -9,7 +9,7 @@ RUN pnpm install --frozen-lockfile
 # The Mastra API (:4111) and the tldraw sync socket (:4112). Meetings are saved in /data.
 FROM base AS agent
 RUN pnpm --filter @openroom/agent build
-ENV NODE_ENV=production OPENROOM_DATA_DIR=/data OPENROOM_SCRIPTS_DIR=/app/apps/agent/scripts
+ENV NODE_ENV=production OPENROOM_DATA_DIR=/data
 EXPOSE 4111 4112
 CMD ["pnpm", "--filter", "@openroom/agent", "start"]
 

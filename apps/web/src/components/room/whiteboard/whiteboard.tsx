@@ -91,7 +91,7 @@ const assetStore = (roomId: string): TLAssetStore => ({
 type WhiteboardProps = {
   roomId: string
   ended: boolean
-  /** show "Ask Claude" (not once the meeting ended, not in replays) */
+  /** show "Ask Claude" (not once the meeting ended) */
   askable: boolean
   /** your name, on your cursor */
   name: string

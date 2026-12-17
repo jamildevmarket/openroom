@@ -74,8 +74,10 @@ describe('Google Meet links', () => {
     expect(CreateRoomBody.parse({ source: 'recall', meetingUrl: 'meet.google.com/abc-defg-hij' }).meetingUrl).toBe('https://meet.google.com/abc-defg-hij')
     expect(CreateRoomBody.safeParse({ source: 'recall' }).success).toBe(false)
     expect(CreateRoomBody.safeParse({ source: 'recall', meetingUrl: 'zoom.us/j/1' }).success).toBe(false)
-    expect(CreateRoomBody.parse({})).toMatchObject({ source: 'mock', title: 'Untitled meeting' })
-    expect(CreateRoomBody.safeParse({ script: '../../etc/passwd' }).success).toBe(false)
+    expect(CreateRoomBody.parse({ source: 'device' })).toMatchObject({ source: 'device', title: 'Untitled meeting' })
+    // the removed sources can't start a meeting
+    expect(CreateRoomBody.safeParse({ source: 'mock' }).success).toBe(false)
+    expect(CreateRoomBody.safeParse({ source: 'vexa', meetingUrl: 'meet.google.com/abc-defg-hij' }).success).toBe(false)
   })
 
   it('asks are bounded', () => {

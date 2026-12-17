@@ -50,7 +50,7 @@ type PanelProps = {
   room: Room
   /** the room's notes without deleted stickies */
   notes: Note[]
-  /** false once the meeting ended, and in replays */
+  /** false once the meeting ended */
   askable: boolean
   name: string
   visible: boolean
@@ -170,12 +170,8 @@ function ClaudeFeed({ room }: { room: Room }) {
         <Empty className="mt-10">
           <EmptyHeader>
             <ClaudeMark />
-            <EmptyTitle>{room.agent === 'scripted' ? 'Scripted replay' : 'No suggestions yet'}</EmptyTitle>
-            <EmptyDescription>
-              {room.agent === 'scripted'
-                ? 'This demo replays recorded board edits. In a live call, Claude’s answers and sources appear here.'
-                : 'Claude’s ideas, answers and sources from this meeting appear here.'}
-            </EmptyDescription>
+            <EmptyTitle>No suggestions yet</EmptyTitle>
+            <EmptyDescription>Claude’s ideas, answers and sources from this meeting appear here.</EmptyDescription>
           </EmptyHeader>
         </Empty>
       )}

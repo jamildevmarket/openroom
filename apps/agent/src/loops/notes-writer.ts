@@ -17,9 +17,6 @@ import { line, liveNotes, noteText } from './transcript.ts'
  *   call     structured output, 60 s deadline; on failure the live notes stay
  *   check    every segment id must exist in the transcript; an item none of
  *            whose ids do is dropped (it can't be shown where it was said)
- *
- * A scripted replay has no model: replaySummary() builds the same shape from the
- * recorded stickies, so offline demos end with a summary too.
  */
 
 export const NOTES_WRITER_TIMEOUT_MS = 60_000
@@ -146,28 +143,4 @@ export function checkSummary(raw: SummaryContent, room: Room) {
     openQuestions: list(raw.openQuestions),
   }
   return { content, droppedIds, droppedItems }
-}
-
-/**
- * A replay's summary, built from its recorded stickies without a model: the same
- * every take. Repeats are merged, answered questions left out, and the summary
- * is the first and last topic's gist (where it started, where it landed).
- */
-export function replaySummary(room: Room): SummaryContent {
-  const notes = liveNotes(room.notes)
-  const of = (kind: string) => notes.filter(n => n.kind === kind)
-  const item = (n: (typeof notes)[number]) => ({ text: noteText(n), segmentIds: [n.segmentId] })
-  // where it started and where it landed, in the board's own words
-  const topics = room.board.topics
-  const gists = [...new Set([topics[0]?.gist, topics.at(-1)?.gist].filter((g): g is string => Boolean(g?.trim())))]
-  const summary = gists.length ? gists.map(g => (/[.!?]$/.test(g.trim()) ? g.trim() : `${g.trim()}.`)).join(' ') : ''
-  return checkSummary(
-    {
-      summary,
-      decisions: of('decision').map(item),
-      actions: of('action').map(n => ({ ...item(n), owner: n.owner, due: n.due })),
-      openQuestions: of('question').filter(n => !n.answer).map(item),
-    },
-    room,
-  ).content
 }

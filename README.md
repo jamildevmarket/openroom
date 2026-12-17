@@ -14,7 +14,7 @@ The whiteboard is multiplayer ([tldraw sync](https://tldraw.dev/docs/sync)). Cla
 
 Everything links back to the words it came from. Hover a note and its sentence lights up in the transcript.
 
-![The whiteboard after a replayed planning call](docs/board.png)
+![The whiteboard after a planning call](docs/board.png)
 
 !["Claude, sort these from easiest to hardest"](docs/board-sort.png)
 
@@ -50,15 +50,14 @@ Each meeting is a room. The room store keeps the transcript, the notes and the b
 | --- | --- |
 | `apps/agent/src/room/controller.ts` | One meeting: the meeting source, the four loops, asks, ending the meeting |
 | `apps/agent/src/room/store.ts` | The rooms: state, the status a meeting can be in, the event stream, saving |
-| `apps/agent/src/room/board-ops.ts` | Everything the board agent can do to the board. The Mastra tools and the recorded replay both go through it |
+| `apps/agent/src/room/board-ops.ts` | Everything the board agent can do to the board. The board agent's Mastra tools go through it |
 | `apps/agent/src/room/layout.ts` | Lays out the diagram: left to right, wrapping into rows |
 | `apps/agent/src/room/persist.ts` | Meetings on disk (`rooms/<id>.json`, `canvas/<id>.json`) |
 | `apps/agent/src/loops` | The highlighter, the board agent, the teammate, the notes writer, and the prompts they share |
 | `apps/agent/src/mastra` | The Mastra server: agents, board tools, HTTP routes, boot and shutdown |
-| `apps/agent/src/meeting` | Meeting sources: `recall` (real calls), `vexa` (real calls, self-hosted option), `device` (no bot: a browser's audio, transcribed by Deepgram), `mock` (replays a script) |
+| `apps/agent/src/meeting` | Meeting sources: `recall` (a bot joins the call), `device` (no bot: a browser's audio, transcribed by Deepgram) |
 | `apps/web/src/lib/capture.ts` | Captures the microphone and the meeting tab's sound in the browser, for `device` meetings |
 | `apps/agent/src/canvas` | The shared whiteboard: the tldraw sync server, Claude as a sync client, room → shapes |
-| `apps/agent/scripts` | Demo scripts, the recorded agent run for each (`*.agent.json`), and the `eval` and `replay-room` tools |
 | `apps/web/src/components/room` | The room page: transcript panel, Notes tab, Claude tab, header |
 | `apps/web/src/components/room/whiteboard` | The board in the browser |
 | `packages/shared` | Zod schemas for rooms, notes, the board, the events and the summary |
@@ -74,12 +73,7 @@ cp apps/web/.env.example apps/web/.env.local
 pnpm dev     # agent API on :4111, whiteboard sync on :4112, web on :3000
 ```
 
-Open http://localhost:3000. You can join a real call (see below) or replay the demo meeting, `apps/agent/scripts/launch-planning.json`. A replay sends partial lines, then final lines, the way a speech-to-text service does. **3× speed** plays it faster.
-
-A replay has two modes for Claude:
-
-- **Live**: the real loops run and call Claude. Each run is a little different.
-- **Recorded**: replays `launch-planning.agent.json`, a recorded run. No model calls, and the board builds up the same way every time. Good for recording a video. Without `ANTHROPIC_API_KEY`, replays always use this mode.
+Open http://localhost:3000 and join a real call (see below) or start without a bot.
 
 The browser only talks to the web app. `apps/web/next.config.ts` forwards `/api/rooms/*` to the agent and `/sync/*` (the whiteboard socket) to the sync server.
 
@@ -94,21 +88,18 @@ Every setting is listed, with a comment, in [`apps/agent/.env.example`](apps/age
 | Variable | What it does |
 | --- | --- |
 | `OPENROOM_MODEL` | One model for all four parts, e.g. `openai/gpt-6-luna` or `anthropic/claude-sonnet-5-5`. Empty = Claude (Haiku + Opus). The per-part settings below win over it |
-| `ANTHROPIC_API_KEY`, `OPENAI_API_KEY`, `GOOGLE_GENERATIVE_AI_API_KEY` | The key for the provider your models are on: only that one is needed. Without it, replays use the recorded run and real calls can't start |
+| `ANTHROPIC_API_KEY`, `OPENAI_API_KEY`, `GOOGLE_GENERATIVE_AI_API_KEY` | The key for the provider your models are on: only that one is needed. Without it, no meeting can start |
 | `TEAM_PASSWORD` | The one password for the whole team. Empty = no sign-in (local only) |
 | `SESSION_SECRET` | Signs the sign-in cookie. Same value on the web app. Changing it signs everyone out |
 | `AGENT_TOKEN` | Shared secret the web app sends on every API call. Same value on the web app |
 | `PUBLIC_BOARD_URL` | The board's public URL: the link the bot posts, and where Recall sends the transcript |
 | `PORT`, `SYNC_PORT` | The HTTP API (4111) and the whiteboard socket (4112) |
 | `OPENROOM_DATA_DIR` | Saved meetings, boards, dropped images and per-meeting logs. Default `.data` |
-| `OPENROOM_SCRIPTS_DIR` | Where demo scripts live. Default `apps/agent/scripts` |
-| `OPENROOM_MEETING_BOT` | `recall` or `vexa`. Empty = whichever one is set up |
 | `OPENROOM_SHUTDOWN_BOTS` | What a deploy does to bots in a call: `leave` (default, the meeting ends) or `stay` |
 | `RECALL_API_KEY`, `RECALL_REGION` | Recall.ai, and the region your account lives in (default `us-west-2`) |
 | `DEEPGRAM_API_KEY`, `DEEPGRAM_API_URL` | Deepgram, for meetings without a bot (**Start without a bot**). `DEEPGRAM_API_URL=wss://api.eu.deepgram.com` keeps the audio in the EU |
 | `RECALL_WEBHOOK_URL` | Where Recall posts transcript lines, if not `PUBLIC_BOARD_URL`. Needed when the domain is behind Cloudflare's bot protection, which blocks Recall (HTTP 403) |
 | `OPENROOM_TRANSCRIPT_LANGUAGE` | Deepgram language: `multi` (default, languages mixed) or one language such as `ar`, `en`, `tr` |
-| `VEXA_API_URL`, `VEXA_API_KEY`, `VEXA_LANGUAGE` | Vexa, and an optional language code |
 | `OPENROOM_HIGHLIGHTER_MODEL`, `OPENROOM_HIGHLIGHTER_EFFORT` | Default `anthropic/claude-haiku-5-5`, `low`. Any model below can be `anthropic/…`, `openai/…` or `google/…`; the teammate's web search only works on Anthropic |
 | `OPENROOM_BOARD_MODEL`, `OPENROOM_BOARD_EFFORT`, `OPENROOM_BOARD_MS` | Default `anthropic/claude-opus-5-5`, `low`, every 25000 ms |
 | `OPENROOM_TEAMMATE_MODEL`, `OPENROOM_TEAMMATE_EFFORT`, `OPENROOM_TEAMMATE_MS` | Default `anthropic/claude-opus-5-5`, `low`, every 40000 ms |
@@ -130,8 +121,6 @@ Old names still work as fallbacks: `OPENROOM_NOTES_MODEL` and `OPENROOM_NOTES_EF
 Set `RECALL_API_KEY` (and `RECALL_REGION` if your account isn't in `us-west-2`). In Recall's dashboard, add a Deepgram key under Transcription, in the same region. openroom uses Deepgram Nova-3 with `language: multi`, so English and Russian can mix in one sentence.
 
 Paste a Meet link on the home page and click **Join call**. The bot asks to join as "openroom". Admit it, and it posts the board link in the chat. Recall sends each line to `PUBLIC_BOARD_URL/hooks/recall/<room>`, so that URL must be public: use a tunnel locally, or deploy.
-
-[Vexa](https://github.com/Vexa-ai/vexa) also works (`VEXA_API_URL`, `VEXA_API_KEY`). It's cheaper but slower, and it can't post in the chat: share the board link by hand.
 
 ## Without a bot
 
@@ -166,7 +155,7 @@ The web service takes `TEAM_PASSWORD`, `SESSION_SECRET` and `AGENT_TOKEN` from t
 
 **tldraw needs a licence key in production.** Without one, the canvas disappears after 5 seconds on a real domain. Get one at [tldraw.dev/pricing](https://tldraw.dev/pricing). The key is tied to your domain, so create the domain first. The key is read at build time: redeploy web after you set it.
 
-**Deploys and crashes.** On a deploy the agent ends live meetings cleanly: bots leave the call, the meeting is marked ended with a notice, and everything is saved before the process exits. With `OPENROOM_SHUTDOWN_BOTS=stay`, bots stay in the call instead, and the new agent picks them up again (lines said during the restart are lost). After a crash, the agent re-attaches to every Recall or Vexa bot that was in a call. Replays can't be picked up again and end with a notice.
+**Deploys and crashes.** On a deploy the agent ends live meetings cleanly: bots leave the call, the meeting is marked ended with a notice, and everything is saved before the process exits. With `OPENROOM_SHUTDOWN_BOTS=stay`, bots stay in the call instead, and the new agent picks them up again (lines said during the restart are lost). After a crash, the agent re-attaches to every Recall bot that was in a call, and a capturing browser reconnects by itself.
 
 **Back up the volume.** Meetings live only on the `/data` volume. Turn on Railway's volume backups for the agent service.
 
@@ -178,7 +167,7 @@ The agent serves these. The browser reaches them as `/api/rooms/…` on the web 
 | --- | --- |
 | `GET /health` | Liveness (Mastra's own, no token) |
 | `GET /ready` | Sync socket bound, data folder writable, API key set. 503 with the failing check otherwise |
-| `POST /rooms` | Start a meeting: `{ source: "recall" \| "vexa" \| "device" \| "mock", meetingUrl?, title?, script?, speed?, agent?: "live" \| "scripted" }` → `{ id, url }` |
+| `POST /rooms` | Start a meeting: `{ source: "recall" \| "device", meetingUrl?, title? }` → `{ id, url }` |
 | `GET /rooms` | Every meeting, newest first |
 | `GET /rooms/:id` | The room: transcript, notes, board, Claude tab, summary |
 | `DELETE /rooms/:id` | Delete an ended meeting, its board and its images |
@@ -191,7 +180,7 @@ The agent serves these. The browser reaches them as `/api/rooms/…` on the web 
 
 ## Cost
 
-Estimates from one run of `pnpm eval` (a 3-minute scripted meeting) at list prices on 2026-11: Opus 5.5 is $4 in / $20 out per million tokens ($0.20 for cache reads), Haiku 5.5 is $0.10 / $0.50.
+Estimates from a 3-minute test meeting at list prices on 2026-11: Opus 5.5 is $4 in / $20 out per million tokens ($0.20 for cache reads), Haiku 5.5 is $0.10 / $0.50.
 
 | Loop | Per run | Per hour of meeting |
 | --- | --- | --- |
@@ -212,10 +201,6 @@ pnpm build
 ```
 
 CI (`.github/workflows/ci.yml`) runs install, typecheck, lint and test on every push and pull request.
-
-**Eval.** `pnpm --filter @openroom/agent eval` plays the demo meeting twice through a real agent server: once with the recorded run, as the reference, and once with the live loops at 3× speed. It prints a table: notes by kind, action owners found, topics, duplicate decisions, timeline dates, and what the live run cost (from the room's log). It needs `ANTHROPIC_API_KEY` and spends about $0.35. It starts its own server on ports 4511/4512; pass `--url` to use one you started.
-
-**Replay a real meeting.** `pnpm --filter @openroom/agent replay-room <roomId>` turns a saved meeting into a demo script with its real pauses, in `apps/agent/scripts/local/` (gitignored: real meetings never go in the repo). Replay it with `POST /rooms { "source": "mock", "script": "<name>", "agent": "live" }`.
 
 **Logs.** Every model call is one JSON line: meeting, loop, model, time, tokens, outcome. They go to stdout and to `<data dir>/logs/<room>.jsonl`. They never contain transcript or board text.
 

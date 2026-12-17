@@ -19,7 +19,7 @@ import { storageWritable } from './boot.ts'
  *
  *   GET  /health              liveness, served by Mastra itself (no token)
  *   GET  /ready               sync socket bound, data dir writable, API key set
- *   POST /rooms               start a meeting (mock replay, or a bot joining a Meet)
+ *   POST /rooms               start a meeting (a bot joining a Meet, or a device capturing the audio)
  *   GET  /rooms               every meeting, newest first (the list on the home page)
  *   GET  /rooms/:id           room snapshot
  *   DELETE /rooms/:id         delete a finished meeting and its board
@@ -175,14 +175,12 @@ export const routes = [
     handler: async c => {
       const room = rooms.get(c.req.param('id'))
       if (!room) return c.json({ error: 'not found' }, 404)
-      if (room.agent === 'scripted') return c.json({ error: 'Replays can’t take questions' }, 409)
       const controller = getController(room.id)
       if (room.status === 'ended' || !controller) return c.json({ error: 'Meeting has ended' }, 409)
       const body = await parseBody(c.req, AskBody)
       if (!body.ok) return c.json({ error: body.error, issues: body.issues }, 400)
       const result = controller.ask(body.data.text, body.data.from, body.data.selection, body.data.to)
       if (result === 'ended') return c.json({ error: 'Meeting has ended' }, 409)
-      if (result === 'replay') return c.json({ error: 'Replays can’t take questions' }, 409)
       if (result === 'busy') return c.json({ error: 'Claude has too many questions waiting. Try again in a moment.' }, 429)
       return c.json({ ok: true })
     },

@@ -2,9 +2,9 @@ import { describe, expect, it } from 'vitest'
 import { findQuote, tooShort } from '../src/loops/highlighter.ts'
 import { usageFields } from '../src/log.ts'
 import { failureReason } from '../src/loops/model.ts'
-import { checkSummary, replaySummary } from '../src/loops/notes-writer.ts'
+import { checkSummary } from '../src/loops/notes-writer.ts'
 import { CHUNK, newestFirstFit, selectionBlock, today, transcriptParts } from '../src/loops/transcript.ts'
-import { makeRoom, note, seg } from './helpers.ts'
+import { makeRoom, seg } from './helpers.ts'
 
 describe('the notes writer’s output is checked before anyone sees it', () => {
   const raw = (over = {}) => ({ summary: '  We picked the queue.  ', decisions: [], actions: [], openQuestions: [], ...over })
@@ -43,29 +43,6 @@ describe('the notes writer’s output is checked before anyone sees it', () => {
     const { content } = checkSummary(raw({ decisions: many }), makeRoom())
     expect(content.decisions).toHaveLength(25)
     expect(content.decisions[0].segmentIds).toEqual(['s1', 's2', 's3'])
-  })
-
-  it('a replay builds its summary from the recorded stickies: no repeats, no answered questions, no deleted notes', () => {
-    const room = makeRoom({
-      notes: [
-        note('d1', 'decision', 'Use the queue', 's3'),
-        note('d2', 'decision', 'Use the queue', 's3'),
-        note('a1', 'action', 'Write the alert', 's2', { owner: 'Marcus', due: 'Friday' }),
-        note('q1', 'question', 'Who briefs support?', 's1', { answer: { text: 'Priya', segmentId: 's2' } }),
-        note('q2', 'question', 'What about Apple?', 's1'),
-        note('x', 'decision', 'Deleted one', 's1', { dismissed: true }),
-      ],
-    })
-    room.board.topics = [
-      { id: 'a', title: 'A', gist: 'Planning the launch', startMs: 0 },
-      { id: 'b', title: 'B', gist: 'Picked the queue.', startMs: 1 },
-    ]
-    expect(replaySummary(room)).toEqual({
-      summary: 'Planning the launch. Picked the queue.',
-      decisions: [{ text: 'Use the queue', segmentIds: ['s3'] }],
-      actions: [{ text: 'Write the alert', segmentIds: ['s2'], owner: 'Marcus', due: 'Friday' }],
-      openQuestions: [{ text: 'What about Apple?', segmentIds: ['s1'] }],
-    })
   })
 })
 

@@ -2,20 +2,17 @@ import { randomUUID } from 'node:crypto'
 import type { Mastra } from '@mastra/core'
 import type { CreateRoomBody, Room, TranscriptSegment } from '@openroom/shared'
 import { closeCanvas, openCanvas, retireClaude } from '../canvas/server.ts'
-import { env, meetingBot, missingModelKeys, modelsReady } from '../env.ts'
+import { env, missingModelKeys, modelsReady } from '../env.ts'
 import { errorText, log } from '../log.ts'
 import { runBoardAgent } from '../loops/board.ts'
 import { highlight, routeAsk, tooShort } from '../loops/highlighter.ts'
-import { NOTES_WRITER_TIMEOUT_MS, replaySummary, writeSummary } from '../loops/notes-writer.ts'
+import { NOTES_WRITER_TIMEOUT_MS, writeSummary } from '../loops/notes-writer.ts'
 import { failureReason, TIMEOUT_MS } from '../loops/model.ts'
 import { runTeammate } from '../loops/teammate.ts'
 import type { Ask } from '../loops/types.ts'
 import { DeviceMeeting } from '../meeting/device.ts'
-import { loadScript, MockMeeting } from '../meeting/mock.ts'
 import { RecallMeeting } from '../meeting/recall.ts'
 import { StartError, type MeetingCallbacks, type MeetingSource } from '../meeting/types.ts'
-import { VexaMeeting } from '../meeting/vexa.ts'
-import { ScriptedAgent } from './scripted-agent.ts'
 import { rooms } from './store.ts'
 
 /**
@@ -33,8 +30,6 @@ import { rooms } from './store.ts'
  * sorted the same way (or the quick-ask button says).
  *
  * This file is the lifecycle around them: start, queueing, ending, disposal.
- * A demo replay with agent: 'scripted' (or without an API key) replays a
- * recorded agent run instead (room/scripted-agent.ts), through the same store calls.
  */
 
 /**
@@ -128,7 +123,7 @@ class Lane {
   }
 }
 
-export type AskResult = 'queued' | 'ended' | 'replay' | 'busy'
+export type AskResult = 'queued' | 'ended' | 'busy'
 
 export class RoomController {
   private source: MeetingSource
@@ -161,7 +156,6 @@ export class RoomController {
     private mastra: Mastra,
     private roomId: string,
     makeSource: (cb: MeetingCallbacks) => MeetingSource,
-    private scripted?: ScriptedAgent,
   ) {
     this.source = makeSource({
       onJoined: () => void this.onJoined(),
@@ -239,7 +233,6 @@ export class RoomController {
   }
 
   private startTimers() {
-    if (this.scripted) return
     this.timers.push(setInterval(() => this.board.kick(), env.OPENROOM_BOARD_MS))
     if (this.teammate) this.timers.push(setInterval(() => this.teammate?.kick(), env.OPENROOM_TEAMMATE_MS))
   }
@@ -250,7 +243,6 @@ export class RoomController {
    */
   ask(text: string, from: string, selection?: string[], to?: 'board' | 'teammate'): AskResult {
     if (this.closing) return 'ended'
-    if (this.scripted) return 'replay'
     const lane = (to: 'board' | 'teammate') => (to === 'teammate' && this.teammate ? this.teammate : this.board)
     if (to) return this.queue(lane(to), { from, text, spoken: false, selection, createdAt: Date.now() })
     if (this.board.asks.length >= MAX_ASKS || (this.teammate?.asks.length ?? 0) >= MAX_ASKS) return 'busy'
@@ -286,7 +278,6 @@ export class RoomController {
     if (!segment.final || this.judged.has(segment.id)) return
     this.judged.add(segment.id)
 
-    if (this.scripted) return this.scripted.onFinal(segment)
     if (tooShort(segment)) return // "Yeah." holds no note and no request
     this.pending.push({ segment, at: Date.now() })
     this.pumpHighlighter()
@@ -382,8 +373,8 @@ export class RoomController {
     const wantSummary = !this.gone && this.finals() > 0
     if (wantSummary) rooms.setSummary(this.roomId, { status: 'writing', startedAt: Date.now() })
     // every model call has its own deadline; these are a backstop
-    await settle([this.highlighterQueue, this.scripted?.drain(), this.teammate?.running, this.board.running], TIMEOUT_MS['board agent'] + 5_000)
-    if (!this.scripted && !this.gone) await settle([this.board.last()], TIMEOUT_MS['board agent'] + 5_000)
+    await settle([this.highlighterQueue, this.teammate?.running, this.board.running], TIMEOUT_MS['board agent'] + 5_000)
+    if (!this.gone) await settle([this.board.last()], TIMEOUT_MS['board agent'] + 5_000)
     const dropped = (this.teammate?.asks.length ?? 0) + this.board.asks.length
     if (dropped) log(this.roomId, 'room', { event: 'questions left unanswered at the end', count: dropped })
     await this.source.stop().catch(err => log(this.roomId, 'room', { event: 'leave failed', error: errorText(err) }))
@@ -400,19 +391,17 @@ export class RoomController {
 
   /**
    * The summary people keep: the notes writer, one model call over the whole
-   * meeting (a replay builds it from its recorded stickies). If it fails or runs
+   * meeting. If it fails or runs
    * out of time the meeting still ends, and the Notes tab keeps the live notes.
    */
   private async summarize() {
     const room = rooms.get(this.roomId)
     if (!room) return
     try {
-      const { content, model } = this.scripted
-        ? { content: replaySummary(room), model: 'replay' }
-        : await Promise.race([
-            writeSummary(this.mastra, room),
-            sleep(NOTES_WRITER_TIMEOUT_MS + 5_000).then(() => Promise.reject(new Error('notes writer timed out'))),
-          ])
+      const { content, model } = await Promise.race([
+        writeSummary(this.mastra, room),
+        sleep(NOTES_WRITER_TIMEOUT_MS + 5_000).then(() => Promise.reject(new Error('notes writer timed out'))),
+      ])
       if (this.gone) return
       rooms.setSummary(this.roomId, { status: 'ready', by: model, createdAt: Date.now(), ...content })
     } catch (err) {
@@ -433,7 +422,7 @@ export class RoomController {
   /**
    * The server is stopping. Either the bot leaves and the meeting ends here,
    * or (OPENROOM_SHUTDOWN_BOTS=stay) it stays in the call and the next server
-   * picks it up (mastra/boot.ts). A replay can't be picked up, so it ends.
+   * picks it up (mastra/boot.ts).
    */
   async shutdown() {
     this.close()
@@ -471,44 +460,20 @@ export const getController = (roomId: string) => controllers.get(roomId)
 export const liveControllers = () => [...controllers.values()]
 
 /** How to start a room's meeting source, checked before anything is created. */
-async function prepare(body: CreateRoomBody, hasKey: boolean) {
-  if (body.source === 'mock') {
-    const { lines, meetingDate } = await loadScript(body.script)
-    const scripted = body.agent === 'scripted' || !hasKey
-    if (scripted && body.agent !== 'scripted') {
-      console.warn(`[openroom] No ${missingModelKeys(env).join(', ')}: replaying the scripted agent run for this mock meeting.`)
-    }
-    const agent = scripted ? await ScriptedAgent.load(body.script) : undefined
-    return {
-      source: 'mock' as const,
-      meetingDate,
-      agent,
-      makeSource: (_roomId: string) => (cb: MeetingCallbacks) => new MockMeeting(cb, lines, body.speed),
-    }
-  }
+function prepare(body: CreateRoomBody, hasKey: boolean) {
+  if (!hasKey) throw new StartError(`The AI models aren’t set up on the server (${missingModelKeys(env).join(', ')})`, 503)
   if (body.source === 'device') {
-    if (!hasKey) throw new StartError(`The AI models aren’t set up on the server (${missingModelKeys(env).join(', ')})`, 503)
     return {
       source: 'device' as const,
-      meetingDate: undefined,
-      agent: undefined,
       makeSource: (roomId: string) => (cb: MeetingCallbacks) => new DeviceMeeting(cb, roomId),
     }
   }
-  // a real call: the bot the server is set to use; else the one asked for, if it's set up; else the only one set up
-  const requested = body.source
-  const configured = (kind: 'recall' | 'vexa') => (kind === 'recall' ? Boolean(env.RECALL_API_KEY) : Boolean(env.VEXA_API_URL))
-  const kind = env.OPENROOM_MEETING_BOT ?? (configured(requested) ? requested : meetingBot())
-  if (!kind) throw new StartError('No meeting bot is set up on the server (RECALL_API_KEY or VEXA_API_URL)', 503)
-  if (!hasKey) throw new StartError(`The AI models aren’t set up on the server (${missingModelKeys(env).join(', ')})`, 503)
+  if (!env.RECALL_API_KEY) throw new StartError('No meeting bot is set up on the server (RECALL_API_KEY)', 503)
   const url = body.meetingUrl
   if (!url) throw new StartError('A Google Meet link is required')
   return {
-    source: kind,
-    meetingDate: undefined,
-    agent: undefined,
-    makeSource: (roomId: string) => (cb: MeetingCallbacks) =>
-      kind === 'recall' ? new RecallMeeting(cb, url, roomId) : new VexaMeeting(cb, url, roomId),
+    source: 'recall' as const,
+    makeSource: (roomId: string) => (cb: MeetingCallbacks) => new RecallMeeting(cb, url, roomId),
   }
 }
 
@@ -518,22 +483,20 @@ async function prepare(body: CreateRoomBody, hasKey: boolean) {
  * bot, canvas, saved room), so a failed start leaves nothing behind.
  */
 export async function openRoom(mastra: Mastra, body: CreateRoomBody) {
-  const plan = await prepare(body, modelsReady())
+  const plan = prepare(body, modelsReady())
   const room = rooms.create({
     title: body.title || 'Untitled meeting',
     meetingUrl: body.meetingUrl,
     source: plan.source,
-    agent: plan.agent ? 'scripted' : 'live',
-    ...(plan.meetingDate ? { meetingDate: plan.meetingDate } : {}),
   })
   let controller: RoomController | undefined
   try {
     // the shared whiteboard, with Claude on it
     openCanvas(room.id)
-    controller = new RoomController(mastra, room.id, plan.makeSource(room.id), plan.agent?.(room.id, body.speed))
+    controller = new RoomController(mastra, room.id, plan.makeSource(room.id))
     controllers.set(room.id, controller)
     await controller.start()
-    log(room.id, 'room', { event: 'started', source: plan.source, agent: room.agent })
+    log(room.id, 'room', { event: 'started', source: plan.source })
     return room
   } catch (err) {
     log(room.id, 'room', { event: 'start failed', error: errorText(err) })
@@ -547,23 +510,23 @@ export async function openRoom(mastra: Mastra, body: CreateRoomBody) {
 
 /**
  * After a restart: a meeting that was live gets a controller again, following
- * the same bot. If that isn't possible (a replay, an unknown bot, a bot that
- * left meanwhile), the meeting ends with a notice saying why.
+ * the same bot. If that isn't possible (an old Vexa meeting or demo replay, an
+ * unknown bot, a bot that left meanwhile), the meeting ends with a notice saying why.
  */
 export async function reattachRoom(mastra: Mastra, room: Room) {
   let controller: RoomController | undefined
   try {
-    if (room.source === 'mock') throw new Error('a replay can’t be picked up again')
     let make: (cb: MeetingCallbacks) => MeetingSource
     if (room.source === 'device') {
       // the meeting clock goes on from the last line
       const at = Math.max(0, ...room.segments.map(s => s.startMs))
       make = cb => new DeviceMeeting(cb, room.id, at)
-    } else {
+    } else if (room.source === 'recall') {
       if (!room.meetingUrl || !room.botId) throw new Error('no saved bot to follow')
       const { meetingUrl, botId } = room
-      make = cb =>
-        room.source === 'recall' ? new RecallMeeting(cb, meetingUrl, room.id, botId) : new VexaMeeting(cb, meetingUrl, room.id)
+      make = cb => new RecallMeeting(cb, meetingUrl, room.id, botId)
+    } else {
+      throw new Error(`a ${room.source} meeting can’t be picked up again`)
     }
     controller = new RoomController(mastra, room.id, make)
     controllers.set(room.id, controller)

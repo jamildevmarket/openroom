@@ -23,7 +23,6 @@ const Env = z.object({
   PORT: z.preprocess(blank, z.coerce.number().int().min(1).max(65_535).default(4111)),
   SYNC_PORT: z.preprocess(blank, z.coerce.number().int().min(1).max(65_535).default(4112)),
   OPENROOM_DATA_DIR: z.preprocess(blank, z.string().default('.data')),
-  OPENROOM_SCRIPTS_DIR: str(),
 
   // keys for the model providers; only the ones the four models use are needed
   ANTHROPIC_API_KEY: str(),
@@ -36,8 +35,7 @@ const Env = z.object({
   SESSION_SECRET: str(),
   AGENT_TOKEN: str(),
 
-  // the meeting bot for real calls: set explicitly, or the one whose key is set
-  OPENROOM_MEETING_BOT: z.preprocess(blank, z.enum(['recall', 'vexa']).optional()),
+  // the meeting bot for real calls (Recall.ai)
   RECALL_API_KEY: str(),
   RECALL_REGION: z.preprocess(blank, z.enum(['us-west-2', 'us-east-1', 'eu-central-1', 'ap-northeast-1']).default('us-west-2')),
   /** where Recall posts transcript lines, when it can't use PUBLIC_BOARD_URL (e.g. a host behind Cloudflare's bot protection) */
@@ -48,9 +46,6 @@ const Env = z.object({
   DEEPGRAM_API_KEY: str(),
   /** wss://api.deepgram.com, or wss://api.eu.deepgram.com to keep audio in the EU */
   DEEPGRAM_API_URL: z.preprocess(blank, z.string().trim().regex(/^wss?:\/\//, 'a ws:// or wss:// URL').default('wss://api.deepgram.com')),
-  VEXA_API_URL: z.preprocess(blank, z.url().optional()),
-  VEXA_API_KEY: str(),
-  VEXA_LANGUAGE: str(),
   /** what a shutdown does to bots in a call: leave (default), or stay and be picked up again after the restart */
   OPENROOM_SHUTDOWN_BOTS: z.preprocess(blank, z.enum(['leave', 'stay']).default('leave')),
 
@@ -104,8 +99,6 @@ export function parseEnv(raw: NodeJS.ProcessEnv): Env {
   }
   // a password without a signing secret would leave nobody able to sign in
   if (env.TEAM_PASSWORD && !env.SESSION_SECRET) missing.push('SESSION_SECRET (needed with TEAM_PASSWORD)')
-  if (env.OPENROOM_MEETING_BOT === 'recall' && !env.RECALL_API_KEY) missing.push('RECALL_API_KEY (OPENROOM_MEETING_BOT=recall)')
-  if (env.OPENROOM_MEETING_BOT === 'vexa' && !env.VEXA_API_URL) missing.push('VEXA_API_URL (OPENROOM_MEETING_BOT=vexa)')
   if (missing.length) throw new Error(`[openroom] Missing settings: ${missing.join(', ')}. See apps/agent/.env.example.`)
   return env
 }
@@ -139,14 +132,6 @@ export const env = parseEnv(process.env)
 
 /** Whether every configured model has its key, so live loops can run. */
 export const modelsReady = () => missingModelKeys(env).length === 0
-
-/** Which bot joins real calls: the explicit choice, else the one that is set up, else none. */
-export function meetingBot(): 'recall' | 'vexa' | undefined {
-  if (env.OPENROOM_MEETING_BOT) return env.OPENROOM_MEETING_BOT
-  if (env.RECALL_API_KEY) return 'recall'
-  if (env.VEXA_API_URL) return 'vexa'
-  return undefined
-}
 
 /** The team password is on: every browser needs a signed session (see @openroom/shared session.ts). */
 export const authRequired = () => Boolean(env.TEAM_PASSWORD)

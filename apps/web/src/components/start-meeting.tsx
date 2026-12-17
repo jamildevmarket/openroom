@@ -2,7 +2,7 @@
 
 import { useRouter } from 'next/navigation'
 import { useState } from 'react'
-import { ArrowRight, FastForward, Loader2, LogOut, Mic, Play, Video } from 'lucide-react'
+import { ArrowRight, Loader2, LogOut, Mic, Video } from 'lucide-react'
 import { normalizeMeetUrl } from '@openroom/shared'
 import { signOut } from '@/app/login/actions'
 import { Button } from '@/components/ui/button'
@@ -12,7 +12,7 @@ import { createRoom } from '@/lib/use-room'
 import { MeetingList } from './meeting-list'
 import { BoardArt, Wordmark } from './brand'
 
-type Mode = 'meet' | 'device' | 'demo' | 'fast'
+type Mode = 'meet' | 'device'
 
 export function StartMeeting() {
   return (
@@ -47,8 +47,6 @@ function LaunchControls() {
   const [url, setUrl] = useState('')
   const [busy, setBusy] = useState<Mode | null>(null)
   const [error, setError] = useState('')
-  // a demo replays a recorded meeting; Claude either runs live on it or replays a recorded run (same board every take)
-  const [recorded, setRecorded] = useState(false)
 
   async function start(mode: Mode) {
     if (busy) return
@@ -64,15 +62,8 @@ function LaunchControls() {
       const room = await createRoom(
         mode === 'meet'
           ? { source: 'recall', meetingUrl: meetingUrl ?? undefined, title: 'Team meeting' }
-          : mode === 'device'
-            ? // a Meet link is optional here: kept for "Open the call"
-              { source: 'device', meetingUrl: meetingUrl ?? undefined, title: 'Team meeting' }
-            : {
-              source: 'mock',
-              title: 'Mobile checkout launch',
-              speed: mode === 'fast' ? 3 : 1,
-              agent: recorded ? 'scripted' : 'live',
-            },
+          : // a Meet link is optional here: kept for "Open the call"
+            { source: 'device', meetingUrl: meetingUrl ?? undefined, title: 'Team meeting' },
       )
       router.push(room.url)
     } catch (err) {
@@ -131,38 +122,6 @@ function LaunchControls() {
           >
             {busy === 'device' ? <Loader2 className="animate-spin" /> : <Mic data-icon="inline-start" />} Start without a bot
           </Button>
-          <span className="h-4 border-l" />
-          <Button type="button" variant="ghost" disabled={!!busy} onClick={() => void start('demo')}>
-            {busy === 'demo' ? <Loader2 className="animate-spin" /> : <Play data-icon="inline-start" />} Replay a demo
-          </Button>
-          <span className="h-4 border-l" />
-          <Button type="button" variant="ghost" disabled={!!busy} onClick={() => void start('fast')}>
-            {busy === 'fast' ? <Loader2 className="animate-spin" /> : <FastForward data-icon="inline-start" />} 3× speed
-          </Button>
-          <span className="h-4 border-l" />
-          <fieldset aria-label="Claude in the demo" className="flex min-w-0 items-center gap-1 pl-2 text-sm text-muted-foreground">
-            Claude
-            <Button
-              type="button"
-              size="sm"
-              variant={recorded ? 'ghost' : 'secondary'}
-              aria-pressed={!recorded}
-              title="Claude takes notes, draws and answers for real: a little different every run"
-              onClick={() => setRecorded(false)}
-            >
-              Live
-            </Button>
-            <Button
-              type="button"
-              size="sm"
-              variant={recorded ? 'secondary' : 'ghost'}
-              aria-pressed={recorded}
-              title="A recorded Claude run: the same board every take, no model calls"
-              onClick={() => setRecorded(true)}
-            >
-              Recorded
-            </Button>
-          </fieldset>
         </div>
       </FieldGroup>
     </form>

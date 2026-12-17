@@ -16,8 +16,7 @@ export function makeRoom(over: Partial<Room> = {}): Room {
   return {
     id: 'room-1',
     title: 'Test meeting',
-    source: 'mock',
-    agent: 'live',
+    source: 'recall',
     status: 'listening',
     rev: 0,
     participants: ['Anna', 'Marcus'],
