@@ -318,7 +318,7 @@ export class DeviceMeeting implements MeetingSource {
     this.waitForCapture()
   }
 
-  /** No meeting chat to post in: the board link is shared by hand, answers stay in the Claude tab. */
+  /** No meeting chat to post in: the board link is shared by hand. */
   async postChat() {}
 
   /** Ending: the capturing browser is told the meeting is over, and no other can start. */

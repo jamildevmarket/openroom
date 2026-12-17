@@ -7,7 +7,6 @@ openroom puts Claude in your Google Meet call. A bot joins the call and posts on
 - **Options**: alternatives side by side, with the criteria people mentioned and the chosen one marked.
 - **Timeline**: every date and deadline that came up.
 - **"Claude, sort these…"**: Claude sorts notes into labelled columns in a new frame, and they fly there.
-- **Claude tab**: Claude chimes in as a teammate with a risk, a looked-up fact, or an answer when you ask.
 - **Notes tab**: after the call, a summary with decisions, action items and open questions. Export it as Markdown.
 
 The whiteboard is multiplayer ([tldraw sync](https://tldraw.dev/docs/sync)). Claude is one more collaborator on it, with its own cursor and name. Move, edit or delete anything: Claude never moves what you moved or brings back what you deleted. Select anything and **Ask Claude about this**.
@@ -30,12 +29,10 @@ apps/agent: one Mastra server, one room per meeting
    ├─ highlighter    Haiku, every finished sentence      → notes
    ├─ board agent    Opus + board tools, every ~25 s,    → topics, diagram, options,
    │                 or right away when addressed          timeline, sorted frames
-   ├─ teammate       Opus + web search, every ~40 s,     → Claude tab
-   │                 or right away when asked
    └─ notes writer   Opus, once when the meeting ends    → summary in the Notes tab
    │
    ├─ SSE updates stream  /rooms/:id/events ─────────────┐  transcript, notes,
-   │                                                     │  Notes tab, Claude tab
+   │                                                     │  Notes tab
    └─ tldraw sync room (ws :4112) ◄──► Claude, a real ───┤  the board, with
                                        sync client       │  Claude's cursor
                                        with a cursor     ▼
@@ -48,17 +45,17 @@ Each meeting is a room. The room store keeps the transcript, the notes and the b
 
 | Path | What it is |
 | --- | --- |
-| `apps/agent/src/room/controller.ts` | One meeting: the meeting source, the four loops, asks, ending the meeting |
+| `apps/agent/src/room/controller.ts` | One meeting: the meeting source, the three AI parts, asks, ending the meeting |
 | `apps/agent/src/room/store.ts` | The rooms: state, the status a meeting can be in, the event stream, saving |
 | `apps/agent/src/room/board-ops.ts` | Everything the board agent can do to the board. The board agent's Mastra tools go through it |
 | `apps/agent/src/room/layout.ts` | Lays out the diagram: left to right, wrapping into rows |
 | `apps/agent/src/room/persist.ts` | Meetings on disk (`rooms/<id>.json`, `canvas/<id>.json`) |
-| `apps/agent/src/loops` | The highlighter, the board agent, the teammate, the notes writer, and the prompts they share |
+| `apps/agent/src/loops` | The highlighter, the board agent, the notes writer, and the prompts they share |
 | `apps/agent/src/mastra` | The Mastra server: agents, board tools, HTTP routes, boot and shutdown |
 | `apps/agent/src/meeting` | Meeting sources: `recall` (a bot joins the call), `device` (no bot: a browser's audio, transcribed by Deepgram) |
 | `apps/web/src/lib/capture.ts` | Captures the microphone and the meeting tab's sound in the browser, for `device` meetings |
 | `apps/agent/src/canvas` | The shared whiteboard: the tldraw sync server, Claude as a sync client, room → shapes |
-| `apps/web/src/components/room` | The room page: transcript panel, Notes tab, Claude tab, header |
+| `apps/web/src/components/room` | The room page: transcript panel, Notes tab, header |
 | `apps/web/src/components/room/whiteboard` | The board in the browser |
 | `packages/shared` | Zod schemas for rooms, notes, the board, the events and the summary |
 
@@ -87,7 +84,7 @@ Every setting is listed, with a comment, in [`apps/agent/.env.example`](apps/age
 
 | Variable | What it does |
 | --- | --- |
-| `OPENROOM_MODEL` | One model for all four parts, e.g. `openai/gpt-6-luna` or `anthropic/claude-sonnet-5-5`. Empty = Claude (Haiku + Opus). The per-part settings below win over it |
+| `OPENROOM_MODEL` | One model for all three parts, e.g. `openai/gpt-6-luna` or `anthropic/claude-sonnet-5-5`. Empty = Claude (Haiku + Opus). The per-part settings below win over it |
 | `ANTHROPIC_API_KEY`, `OPENAI_API_KEY`, `GOOGLE_GENERATIVE_AI_API_KEY` | The key for the provider your models are on: only that one is needed. Without it, no meeting can start |
 | `TEAM_PASSWORD` | The one password for the whole team. Empty = no sign-in (local only) |
 | `SESSION_SECRET` | Signs the sign-in cookie. Same value on the web app. Changing it signs everyone out |
@@ -100,10 +97,8 @@ Every setting is listed, with a comment, in [`apps/agent/.env.example`](apps/age
 | `DEEPGRAM_API_KEY`, `DEEPGRAM_API_URL` | Deepgram, for meetings without a bot (**Start without a bot**). `DEEPGRAM_API_URL=wss://api.eu.deepgram.com` keeps the audio in the EU |
 | `RECALL_WEBHOOK_URL` | Where Recall posts transcript lines, if not `PUBLIC_BOARD_URL`. Needed when the domain is behind Cloudflare's bot protection, which blocks Recall (HTTP 403) |
 | `OPENROOM_TRANSCRIPT_LANGUAGE` | Deepgram language: `multi` (default, languages mixed) or one language such as `ar`, `en`, `tr` |
-| `OPENROOM_HIGHLIGHTER_MODEL`, `OPENROOM_HIGHLIGHTER_EFFORT` | Default `anthropic/claude-haiku-5-5`, `low`. Any model below can be `anthropic/…`, `openai/…` or `google/…`; the teammate's web search only works on Anthropic |
+| `OPENROOM_HIGHLIGHTER_MODEL`, `OPENROOM_HIGHLIGHTER_EFFORT` | Default `anthropic/claude-haiku-5-5`, `low`. Any model below can be `anthropic/…`, `openai/…` or `google/…` |
 | `OPENROOM_BOARD_MODEL`, `OPENROOM_BOARD_EFFORT`, `OPENROOM_BOARD_MS` | Default `anthropic/claude-opus-5-5`, `low`, every 25000 ms |
-| `OPENROOM_TEAMMATE_MODEL`, `OPENROOM_TEAMMATE_EFFORT`, `OPENROOM_TEAMMATE_MS` | Default `anthropic/claude-opus-5-5`, `low`, every 40000 ms |
-| `OPENROOM_TEAMMATE` | `on` or `off` |
 | `OPENROOM_NOTES_WRITER_MODEL`, `OPENROOM_NOTES_WRITER_EFFORT` | Default `anthropic/claude-opus-5-5`, `low` |
 
 Old names still work as fallbacks: `OPENROOM_NOTES_MODEL` and `OPENROOM_NOTES_EFFORT` (now `OPENROOM_HIGHLIGHTER_*`), and `OPENROOM_SLOW_LOOP_MS` (now `OPENROOM_BOARD_MS`).
@@ -169,10 +164,10 @@ The agent serves these. The browser reaches them as `/api/rooms/…` on the web 
 | `GET /ready` | Sync socket bound, data folder writable, API key set. 503 with the failing check otherwise |
 | `POST /rooms` | Start a meeting: `{ source: "recall" \| "device", meetingUrl?, title? }` → `{ id, url }` |
 | `GET /rooms` | Every meeting, newest first |
-| `GET /rooms/:id` | The room: transcript, notes, board, Claude tab, summary |
+| `GET /rooms/:id` | The room: transcript, notes, board, summary |
 | `DELETE /rooms/:id` | Delete an ended meeting, its board and its images |
-| `GET /rooms/:id/events` | Server-Sent Events: `snapshot`, then `segment`, `note`, `board`, `activity`, `suggestion`, `teammate`, `status`, `notice`, `participants`, `summary`, `deleted` |
-| `POST /rooms/:id/ask` | Ask Claude: `{ text, from?, selection?, to?: "board" \| "teammate" }`. Without `to`, the highlighter decides who takes it. 429 when too many asks are waiting |
+| `GET /rooms/:id/events` | Server-Sent Events: `snapshot`, then `segment`, `note`, `board`, `activity`, `status`, `notice`, `participants`, `summary`, `deleted` |
+| `POST /rooms/:id/ask` | Ask Claude: `{ text, from?, selection? }`. Sent directly to the board agent. 429 when too many asks are waiting |
 | `POST /rooms/:id/end` | End the meeting now. Claude makes a last pass over the board, then the notes writer runs |
 | `POST /rooms/:id/assets` | An image dropped on the board (raw body, up to 5 MB: png, jpeg, gif, webp) → `{ file }` |
 | `GET /rooms/:id/assets/:file` | That image |
@@ -186,7 +181,6 @@ Estimates from a 3-minute test meeting at list prices on 2026-11: Opus 5.5 is $4
 | --- | --- | --- |
 | Highlighter (Haiku) | ~$0.0002 per sentence | ~$0.10 |
 | Board agent (Opus) | ~$0.07 | up to ~$9 (it runs only when there's new speech) |
-| Teammate (Opus) | ~$0.05 | up to ~$4.50 (`OPENROOM_TEAMMATE=off` turns it off) |
 | Notes writer (Opus) | ~$0.03 for 3 minutes, more for a long call | once per meeting |
 
 The transcript is sent in cached blocks, so most input tokens are cheap cache reads. Recall bills per bot hour on top. To spend less, set `OPENROOM_BOARD_MODEL=anthropic/claude-sonnet-5-5`, or raise `OPENROOM_BOARD_MS`.

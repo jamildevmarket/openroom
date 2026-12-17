@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { type Activity, emptyBoard, type Note, type Room, type Suggestion, type TranscriptSegment } from '@openroom/shared'
+import { type Activity, emptyBoard, type Note, type Room, type TranscriptSegment } from '@openroom/shared'
 import { buildEntries } from '@/lib/entries'
 import { clock, meetingDay, toMarkdown } from '@/lib/format'
 import { reduceRoom } from '@/lib/use-room'
@@ -7,7 +7,6 @@ import { reduceRoom } from '@/lib/use-room'
 const seg = (id: string, speaker: string, text: string, startMs: number, final = true): TranscriptSegment => ({ id, speaker, text, startMs, final })
 const note = (id: string, kind: Note['kind'], text: string, extra: Partial<Note> = {}): Note => ({ id, kind, text, segmentId: 's1', quote: '', createdAt: 0, ...extra })
 const activity = (id: string, atMs: number): Activity => ({ id, atMs, text: `did ${id}`, target: 'topic', refs: [] })
-const suggestion = (id: string, atMs: number): Suggestion => ({ id, atMs, kind: 'idea', title: id, text: '', sources: [], segmentIds: [], createdAt: 0 })
 
 const room = (over: Partial<Room> = {}): Room => ({
   id: 'r1',
@@ -20,8 +19,6 @@ const room = (over: Partial<Room> = {}): Room => ({
   notes: [],
   board: emptyBoard(),
   activity: [],
-  suggestions: [],
-  teammate: 'idle',
   createdAt: 0,
   ...over,
 })
@@ -50,16 +47,13 @@ describe('reduceRoom: the stream of room events in the browser', () => {
     let r = reduceRoom(before, { type: 'note', note: note('n1', 'idea', 'Queue') })!
     r = reduceRoom(r, { type: 'note', note: note('n1', 'idea', 'Queue', { dismissed: true }) })!
     expect(r.notes).toEqual([note('n1', 'idea', 'Queue', { dismissed: true })])
-    r = reduceRoom(r, { type: 'teammate', teammate: 'searching' })!
     r = reduceRoom(r, { type: 'status', status: 'drawing' })!
     r = reduceRoom(r, { type: 'notice', notice: 'Waiting in the lobby' })!
     r = reduceRoom(r, { type: 'participants', participants: ['Anna'] })!
     r = reduceRoom(r, { type: 'activity', activity: activity('a1', 0) })!
-    r = reduceRoom(r, { type: 'suggestion', suggestion: suggestion('x', 0) })!
     r = reduceRoom(r, { type: 'summary', summary: { status: 'writing', startedAt: 1 } })!
-    expect(r).toMatchObject({ teammate: 'searching', status: 'drawing', notice: 'Waiting in the lobby', participants: ['Anna'], summary: { status: 'writing' } })
+    expect(r).toMatchObject({ status: 'drawing', notice: 'Waiting in the lobby', participants: ['Anna'], summary: { status: 'writing' } })
     expect(r.activity).toHaveLength(1)
-    expect(r.suggestions).toHaveLength(1)
     // a new object each time (React sees the change); the old one untouched
     expect(before.notes).toEqual([])
   })
@@ -67,20 +61,18 @@ describe('reduceRoom: the stream of room events in the browser', () => {
 
 describe('buildEntries: the transcript with Claude slotted in', () => {
   it('groups lines into speaker turns', () => {
-    const entries = buildEntries([seg('1', 'Anna', 'a', 0), seg('2', 'Anna', 'b', 1), seg('3', 'Marcus', 'c', 2), seg('4', 'Anna', 'd', 3)], [], [])
+    const entries = buildEntries([seg('1', 'Anna', 'a', 0), seg('2', 'Anna', 'b', 1), seg('3', 'Marcus', 'c', 2), seg('4', 'Anna', 'd', 3)], [])
     expect(entries.map(e => (e.kind === 'turn' ? `${e.speaker}:${e.segments.length}` : e.kind))).toEqual(['Anna:2', 'Marcus:1', 'Anna:1'])
   })
 
-  it('puts Claude’s board changes and the teammate’s messages where they happened, one group per run', () => {
+  it('puts Claude’s board changes where they happened, one group per run', () => {
     const entries = buildEntries(
       [seg('1', 'Anna', 'a', 0), seg('2', 'Marcus', 'b', 5000), seg('3', 'Anna', 'c', 9000)],
       [activity('a1', 1), activity('a2', 2), activity('a3', 9001)],
-      [suggestion('s1', 3)],
     )
-    expect(entries.map(e => (e.kind === 'turn' ? e.id : e.kind === 'activity' ? `act:${e.items.map(i => i.id)}` : `sug:${e.suggestion.id}`))).toEqual([
+    expect(entries.map(e => (e.kind === 'turn' ? e.id : `act:${e.items.map(i => i.id)}`))).toEqual([
       '1',
       'act:a1,a2',
-      'sug:s1',
       '2',
       '3',
       'act:a3',
@@ -88,7 +80,7 @@ describe('buildEntries: the transcript with Claude slotted in', () => {
   })
 
   it('skips an emptied live draft', () => {
-    expect(buildEntries([seg('live', 'A', '', 0, false)], [], [])).toEqual([])
+    expect(buildEntries([seg('live', 'A', '', 0, false)], [])).toEqual([])
   })
 })
 

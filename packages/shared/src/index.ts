@@ -14,8 +14,6 @@ import { MeetingSummary, type SummaryEvent } from './summary.ts'
  *                and the agenda so far, sticky clusters ("sort these by…"), a
  *                diagram, option comparisons, a timeline
  *   activity     a log of what Claude changed, shown inline in the transcript
- *   suggestions  what the teammate says: ideas, risks, looked-up facts and
- *                answers, shown inline in the transcript
  *
  * Claude draws all of it on a shared tldraw whiteboard (as a sync client on the
  * agent server, see apps/agent/src/canvas). People can move and edit what
@@ -195,45 +193,6 @@ export const Activity = z.object({
 })
 export type Activity = z.infer<typeof Activity>
 
-// ── Teammate ────────────────────────────────────────────────────────────────
-
-/**
- * What Claude says as a teammate, in the panel next to the transcript:
- *   idea    a fix or an option the group hasn't considered
- *   risk    something that could go wrong with what they're about to do
- *   fact    a looked-up answer to a question that came up (with sources)
- *   answer  a reply to someone who asked Claude directly
- */
-export const SuggestionKind = z.enum(['idea', 'risk', 'fact', 'answer'])
-export type SuggestionKind = z.infer<typeof SuggestionKind>
-
-export const Source = z.object({ title: z.string(), url: z.string() })
-export type Source = z.infer<typeof Source>
-
-export const Suggestion = z.object({
-  id: z.string(),
-  kind: SuggestionKind,
-  /** a few words, shown in bold */
-  title: z.string(),
-  /** one to three short sentences */
-  text: z.string(),
-  /** web pages it read for this (only ones it actually found) */
-  sources: z.array(Source).default([]),
-  /** the transcript lines it's responding to */
-  segmentIds: z.array(z.string()).default([]),
-  /** when someone asked directly: who and what */
-  askedBy: z.string().optional(),
-  asked: z.string().optional(),
-  /** meeting time it happened at (ms since start), to place it in the transcript */
-  atMs: z.number(),
-  createdAt: z.number(),
-})
-export type Suggestion = z.infer<typeof Suggestion>
-
-/** What the teammate is doing right now (shown under the transcript). */
-export const TeammateState = z.enum(['idle', 'thinking', 'searching'])
-export type TeammateState = z.infer<typeof TeammateState>
-
 // ── Room ────────────────────────────────────────────────────────────────────
 
 export const AgentStatus = z.enum(['joining', 'listening', 'thinking', 'drawing', 'ended'])
@@ -275,15 +234,12 @@ export const Room = z.object({
   notes: z.array(Note),
   board: Board,
   activity: z.array(Activity),
-  suggestions: z.array(Suggestion).default([]),
-  /** what the teammate is doing now (saves before the rename called this `helper`; it's never saved busy) */
-  teammate: TeammateState.default('idle'),
   /** what the notes writer wrote at the end of the meeting (summary.ts); absent until then */
   summary: MeetingSummary.optional(),
   /**
    * The day the meeting is on (YYYY-MM-DD), when it isn't the day it was
    * created: only older demo replays have it, kept so they show their own day.
-   * The board agent and the teammate get it as "Today". Absent = the real date.
+   * The board agent gets it as "Today". Absent = the real date.
    */
   meetingDate: z.string().regex(/^\d{4}-\d{2}-\d{2}$/).optional(),
   createdAt: z.number(),
@@ -316,8 +272,6 @@ export type RoomEvent =
   | { type: 'note'; note: Note }
   | { type: 'board'; board: Board }
   | { type: 'activity'; activity: Activity }
-  | { type: 'suggestion'; suggestion: Suggestion }
-  | { type: 'teammate'; teammate: TeammateState }
   | { type: 'status'; status: AgentStatus }
   | { type: 'notice'; notice?: string }
   | { type: 'participants'; participants: string[] }
@@ -361,12 +315,6 @@ export const AskBody = z.object({
   from: z.string().trim().min(1).max(80).default('Board'),
   /** what the person selected on the whiteboard when they asked ("about this"), as its current text */
   selection: z.array(z.string().max(LIMITS.selectionItem)).max(LIMITS.selectionItems).optional(),
-  /**
-   * Who should take it: the board agent (draw, sort, add to the board) or the
-   * teammate (questions, opinions, look-ups). The quick-ask buttons know;
-   * free text leaves it out and the server decides.
-   */
-  to: z.enum(['board', 'teammate']).optional(),
 })
 export type AskBody = z.infer<typeof AskBody>
 

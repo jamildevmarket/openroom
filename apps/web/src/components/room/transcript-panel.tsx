@@ -10,24 +10,19 @@ import {
   ArrowUp,
   CircleCheck,
   CircleHelp,
-  Globe,
   Hash,
   Lightbulb,
   ListTodo,
-  MessageCircle,
   RotateCw,
-  Search,
   TriangleAlert,
   X,
 } from 'lucide-react'
-import type { Activity, Note, Room, Suggestion, TeammateState, TranscriptSegment } from '@openroom/shared'
+import type { Activity, Note, Room, TranscriptSegment } from '@openroom/shared'
 import { buildEntries, type Entry } from '@/lib/entries'
 import { Speaker } from '@/components/people'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
 import { InputGroup, InputGroupAddon, InputGroupTextarea } from '@/components/ui/input-group'
-import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs'
-import { Empty, EmptyHeader, EmptyTitle, EmptyDescription } from '@/components/ui/empty'
 import { askClaude } from '@/lib/use-room'
 import { clock, NOTE_LABEL } from '@/lib/format'
 import { cn } from '@/lib/utils'
@@ -44,8 +39,6 @@ const NOTE_ICON: Record<Note['kind'], LucideIcon> = {
 const sameItems = <T,>(a: readonly T[], b: readonly T[]) => a.length === b.length && a.every((x, i) => x === b[i])
 const NO_NOTES: Note[] = []
 
-type Feed = 'transcript' | 'claude'
-
 type PanelProps = {
   room: Room
   /** the room's notes without deleted stickies */
@@ -54,128 +47,78 @@ type PanelProps = {
   askable: boolean
   name: string
   visible: boolean
-  feed: Feed
-  setFeed: (feed: Feed) => void
   onClose: () => void
 }
 
-export function TranscriptPanel({ room, notes, askable, name, visible, feed, setFeed, onClose }: PanelProps) {
+export function TranscriptPanel({ room, notes, askable, name, visible, onClose }: PanelProps) {
   const scroller = useRef<HTMLDivElement>(null)
   const [live, setLive] = useState(true)
-  const entries = useMemo(
-    () => buildEntries(room.segments, room.activity, room.suggestions ?? []),
-    [room.segments, room.activity, room.suggestions],
-  )
+  const entries = useMemo(() => buildEntries(room.segments, room.activity), [room.segments, room.activity])
   const notesBySegment = useMemo(() => {
     const map = new Map<string, Note[]>()
     for (const note of notes) map.set(note.segmentId, [...(map.get(note.segmentId) ?? []), note])
     return map
   }, [notes])
   const ended = room.status === 'ended'
-  const suggestions = room.suggestions ?? []
-  const latest = suggestions.at(-1)
 
-  // biome-ignore lint/correctness/useExhaustiveDependencies: entries, notes, teammate and ended are triggers: stay at the bottom whenever the feed grows
+  // biome-ignore lint/correctness/useExhaustiveDependencies: entries, notes and ended are triggers: stay at the bottom whenever the feed grows
   useLayoutEffect(() => {
     const el = scroller.current
-    if (visible && feed === 'transcript' && el && live) el.scrollTop = el.scrollHeight
-  }, [entries, notes, room.teammate, live, visible, ended, feed])
+    if (visible && el && live) el.scrollTop = el.scrollHeight
+  }, [entries, notes, live, visible, ended])
 
   function onScroll() {
     const el = scroller.current
-    if (el && visible && feed === 'transcript') setLive(el.scrollHeight - el.scrollTop - el.clientHeight < 48)
+    if (el && visible) setLive(el.scrollHeight - el.scrollTop - el.clientHeight < 48)
   }
 
   return (
     <aside aria-label="Meeting transcript" className="flex min-h-0 min-w-0 flex-1 flex-col border-l bg-sidebar">
-      <Tabs value={feed} onValueChange={v => setFeed(v === 'claude' ? 'claude' : 'transcript')} className="min-h-0 flex-1 gap-0">
-        <div className="flex h-14 shrink-0 items-center gap-2 border-b px-4">
-          <TabsList variant="line" aria-label="Conversation">
-            <TabsTrigger value="transcript">
-              <AudioLines />
-              Transcript
-            </TabsTrigger>
-            <TabsTrigger value="claude">
-              <ClaudeMark />
-              Claude{suggestions.length > 0 && <Badge variant="secondary">{suggestions.length}</Badge>}
-            </TabsTrigger>
-          </TabsList>
-          <span className="tabular ml-auto text-xs text-muted-foreground max-sm:hidden" hidden={feed !== 'transcript'}>
-            {room.segments.filter(s => s.final).length} lines
-          </span>
-          <Button variant="ghost" size="icon-sm" className="lg:hidden max-sm:ml-auto" aria-label="Close transcript" onClick={onClose}>
-            <X />
-          </Button>
-        </div>
-        <TabsContent value="transcript" forceMount className="relative">
-          <div
-            ref={scroller}
-            onScroll={onScroll}
-            className={cn(
-              'h-full overflow-y-auto overscroll-contain px-5 pb-5 wrap-anywhere',
-              live && 'mask-t-from-[calc(100%-24px)]',
-            )}
-          >
-            {!entries.length && (
-              <p className="py-6 text-sm text-muted-foreground">
-                {ended ? 'No speech recorded.' : 'Waiting for someone to speak…'}
-              </p>
-            )}
-            {entries.map(e =>
-              e.kind === 'turn' ? (
-                <Turn key={e.id} turn={e} notesBySegment={notesBySegment} />
-              ) : e.kind === 'suggestion' ? (
-                <SuggestionCard key={e.id} suggestion={e.suggestion} />
-              ) : (
-                <ActivityGroup key={e.id} items={e.items} />
-              ),
-            )}
-          </div>
-          {!live && (
-            <Button
-              variant="outline"
-              size="sm"
-              className="absolute bottom-3 left-1/2 -translate-x-1/2 shadow-md"
-              onClick={() => setLive(true)}
-            >
-              <ArrowDown /> {ended ? 'Jump to end' : 'Jump to live'}
-            </Button>
+      <div className="flex h-14 shrink-0 items-center gap-2 border-b px-4">
+        <AudioLines className="size-4 text-muted-foreground" />
+        <h2 className="text-sm font-medium">Transcript</h2>
+        <span className="tabular ml-auto text-xs text-muted-foreground max-sm:hidden">
+          {room.segments.filter(s => s.final).length} lines
+        </span>
+        <Button variant="ghost" size="icon-sm" className="lg:hidden max-sm:ml-auto" aria-label="Close transcript" onClick={onClose}>
+          <X />
+        </Button>
+      </div>
+      <div className="relative min-h-0 flex-1">
+        <div
+          ref={scroller}
+          onScroll={onScroll}
+          className={cn(
+            'h-full overflow-y-auto overscroll-contain px-5 pb-5 wrap-anywhere',
+            live && 'mask-t-from-[calc(100%-24px)]',
           )}
-        </TabsContent>
-        <ClaudeFeed room={room} />
-      </Tabs>
-      {/* new answers are read out even while the Claude tab is closed (it has its own live region) */}
-      <p className="sr-only" aria-live="polite">
-        {feed !== 'claude' && latest ? `Claude: ${latest.title}` : ''}
-      </p>
-      <TeammateLine state={room.teammate ?? 'idle'} />
+        >
+          {!entries.length && (
+            <p className="py-6 text-sm text-muted-foreground">
+              {ended ? 'No speech recorded.' : 'Waiting for someone to speak…'}
+            </p>
+          )}
+          {entries.map(e =>
+            e.kind === 'turn' ? (
+              <Turn key={e.id} turn={e} notesBySegment={notesBySegment} />
+            ) : (
+              <ActivityGroup key={e.id} items={e.items} />
+            ),
+          )}
+        </div>
+        {!live && (
+          <Button
+            variant="outline"
+            size="sm"
+            className="absolute bottom-3 left-1/2 -translate-x-1/2 shadow-md"
+            onClick={() => setLive(true)}
+          >
+            <ArrowDown /> {ended ? 'Jump to end' : 'Jump to live'}
+          </Button>
+        )}
+      </div>
       {askable && <AskBox roomId={room.id} name={name} />}
     </aside>
-  )
-}
-
-function ClaudeFeed({ room }: { room: Room }) {
-  return (
-    <TabsContent
-      value="claude"
-      aria-live="polite"
-      className="overflow-y-auto overscroll-contain px-5 pb-5 wrap-anywhere"
-    >
-      {room.suggestions?.length ? (
-        room.suggestions
-          .slice()
-          .reverse()
-          .map(s => <SuggestionCard key={s.id} suggestion={s} />)
-      ) : (
-        <Empty className="mt-10">
-          <EmptyHeader>
-            <ClaudeMark />
-            <EmptyTitle>No suggestions yet</EmptyTitle>
-            <EmptyDescription>Claude’s ideas, answers and sources from this meeting appear here.</EmptyDescription>
-          </EmptyHeader>
-        </Empty>
-      )}
-    </TabsContent>
   )
 }
 
@@ -338,84 +281,10 @@ const ActivityGroup = memo(
   (a, b) => sameItems(a.items, b.items),
 )
 
-const SUGGESTION: Record<Suggestion['kind'], { icon: LucideIcon; label: string }> = {
-  idea: { icon: Lightbulb, label: 'has an idea' },
-  risk: { icon: TriangleAlert, label: 'flags a risk' },
-  fact: { icon: Search, label: 'looked it up' },
-  answer: { icon: MessageCircle, label: 'answered' },
-}
-
-/** Claude chiming in as a teammate: a suggestion, a risk, a looked-up fact or an answer. */
-const SuggestionCard = memo(function SuggestionCard({ suggestion: s }: { suggestion: Suggestion }) {
-  const { setFocus } = useFocus()
-  const { icon: Icon, label } = SUGGESTION[s.kind]
-  return (
-    <article
-      className="animate-rise mt-5 rounded-2xl border border-claude/20 bg-claude-soft/60 p-4"
-      onMouseEnter={() => s.segmentIds.length && setFocus({ segmentIds: s.segmentIds })}
-      onMouseLeave={() => setFocus(null)}
-    >
-      <div className="flex items-center gap-2 text-sm">
-        <ClaudeMark />
-        <span className="font-medium">Claude</span>
-        <span className="flex min-w-0 items-center gap-1 text-muted-foreground">
-          <Icon className="size-3.5 shrink-0 text-claude" />
-          <span className="truncate">
-            {s.kind === 'answer' && s.askedBy && s.askedBy !== 'Board' ? `answered ${s.askedBy}` : label}
-          </span>
-        </span>
-        <span className="tabular ml-auto font-mono text-[11px] text-muted-foreground">{clock(s.atMs)}</span>
-      </div>
-      <div className="mt-3">
-        {s.asked && <p className="mb-1 line-clamp-2 text-[13px] text-muted-foreground">“{s.asked}”</p>}
-        <p className="text-[15px] leading-snug font-semibold">{s.title}</p>
-        <p className="mt-1 text-sm leading-relaxed text-foreground/80">{s.text}</p>
-        {s.sources.length > 0 && (
-          <div className="mt-2 flex flex-wrap gap-1.5">
-            {s.sources.map(src => (
-              <Badge
-                key={src.url}
-                asChild
-                variant="outline"
-                className="max-w-full gap-1 bg-background font-normal text-muted-foreground hover:text-foreground"
-              >
-                <a href={src.url} target="_blank" rel="noreferrer" title={src.title || src.url}>
-                  <Globe />
-                  <span className="truncate">{hostOf(src.url)}</span>
-                </a>
-              </Badge>
-            ))}
-          </div>
-        )}
-      </div>
-    </article>
-  )
-})
-
-function hostOf(url: string) {
-  try {
-    return new URL(url).hostname.replace(/^www\./, '')
-  } catch {
-    return url
-  }
-}
-
-/** What the teammate is doing right now, at the end of the transcript. */
-function TeammateLine({ state }: { state: TeammateState }) {
-  if (state === 'idle') return null
-  return (
-    <div role="status" className="animate-rise flex items-center gap-2 px-4 py-2 text-sm text-muted-foreground">
-      <ClaudeMark className="animate-pulse" />
-      {state === 'searching' ? 'Claude is searching the web…' : 'Claude is thinking…'}
-    </div>
-  )
-}
-
-/** label, what's sent, icon, and which agent takes it (the server sorts free text itself) */
-const QUICK_ASKS: ReadonlyArray<readonly [string, string, LucideIcon, 'board' | 'teammate']> = [
-  ['Find gaps', 'What are we missing?', Search, 'teammate'],
-  ['Sort notes', 'Sort the stickies', ListTodo, 'board'],
-  ['Diagram', 'Draw this as a diagram', Workflow, 'board'],
+/** label, what's sent, icon */
+const QUICK_ASKS: ReadonlyArray<readonly [string, string, LucideIcon]> = [
+  ['Sort notes', 'Sort the stickies', ListTodo],
+  ['Diagram', 'Draw this as a diagram', Workflow],
 ]
 
 type Sending = { state: 'idle' } | { state: 'sending' } | { state: 'sent' } | { state: 'error'; message: string; ask: string }
@@ -425,13 +294,13 @@ function AskBox({ roomId, name }: { roomId: string; name: string }) {
   const [sending, setSending] = useState<Sending>({ state: 'idle' })
   const sentTimer = useRef<ReturnType<typeof setTimeout>>(undefined)
 
-  async function send(value: string, to?: 'board' | 'teammate') {
+  async function send(value: string) {
     const ask = value.trim()
     if (!ask || sending.state === 'sending') return
     setSending({ state: 'sending' })
     clearTimeout(sentTimer.current)
     try {
-      await askClaude(roomId, { text: ask, from: name, to })
+      await askClaude(roomId, { text: ask, from: name })
       // a quick ask leaves whatever you were typing alone
       setText(current => (current.trim() === ask ? '' : current))
       setSending({ state: 'sent' })
@@ -451,7 +320,7 @@ function AskBox({ roomId, name }: { roomId: string; name: string }) {
       }}
     >
       <div className="flex flex-wrap gap-1.5">
-        {QUICK_ASKS.map(([label, prompt, Icon, to]) => (
+        {QUICK_ASKS.map(([label, prompt, Icon]) => (
           <Button
             key={prompt}
             type="button"
@@ -460,7 +329,7 @@ function AskBox({ roomId, name }: { roomId: string; name: string }) {
             title={prompt}
             aria-label={prompt}
             disabled={sending.state === 'sending'}
-            onClick={() => void send(prompt, to)}
+            onClick={() => void send(prompt)}
           >
             <Icon data-icon="inline-start" />
             {label}
@@ -481,7 +350,7 @@ function AskBox({ roomId, name }: { roomId: string; name: string }) {
           id="meeting-ask"
           aria-label="Ask Claude"
           value={text}
-          placeholder="Ask Claude about the meeting…"
+          placeholder="Ask Claude to change the board…"
           rows={2}
           maxLength={2000}
           className="px-3 pt-3"

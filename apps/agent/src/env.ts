@@ -24,7 +24,7 @@ const Env = z.object({
   SYNC_PORT: z.preprocess(blank, z.coerce.number().int().min(1).max(65_535).default(4112)),
   OPENROOM_DATA_DIR: z.preprocess(blank, z.string().default('.data')),
 
-  // keys for the model providers; only the ones the four models use are needed
+  // keys for the model providers; only the ones the three models use are needed
   ANTHROPIC_API_KEY: str(),
   OPENAI_API_KEY: str(),
   GOOGLE_GENERATIVE_AI_API_KEY: str(),
@@ -49,16 +49,12 @@ const Env = z.object({
   /** what a shutdown does to bots in a call: leave (default), or stay and be picked up again after the restart */
   OPENROOM_SHUTDOWN_BOTS: z.preprocess(blank, z.enum(['leave', 'stay']).default('leave')),
 
-  // the three loops
+  // the two live loops
   OPENROOM_HIGHLIGHTER_MODEL: z.preprocess(blank, z.string().default('anthropic/claude-haiku-5-5')),
   OPENROOM_BOARD_MODEL: z.preprocess(blank, z.string().default('anthropic/claude-opus-5-5')),
-  OPENROOM_TEAMMATE_MODEL: z.preprocess(blank, z.string().default('anthropic/claude-opus-5-5')),
   OPENROOM_HIGHLIGHTER_EFFORT: Effort,
   OPENROOM_BOARD_EFFORT: Effort,
-  OPENROOM_TEAMMATE_EFFORT: Effort,
   OPENROOM_BOARD_MS: ms(25_000, 2_000, 600_000),
-  OPENROOM_TEAMMATE_MS: ms(40_000, 5_000, 600_000),
-  OPENROOM_TEAMMATE: z.preprocess(blank, z.enum(['on', 'off']).default('on')),
 
   // the notes writer: one call at the end of the meeting (loops/notes-writer.ts)
   OPENROOM_NOTES_WRITER_MODEL: z.preprocess(blank, z.string().default('anthropic/claude-opus-5-5')),
@@ -67,13 +63,12 @@ const Env = z.object({
 export type Env = z.infer<typeof Env>
 
 export function parseEnv(raw: NodeJS.ProcessEnv): Env {
-  // OPENROOM_MODEL sets all four models at once; a per-part setting wins over it
+  // OPENROOM_MODEL sets all three models at once; a per-part setting wins over it
   const all = raw.OPENROOM_MODEL?.trim() || undefined
   const parsed = Env.safeParse({
     ...raw,
     OPENROOM_HIGHLIGHTER_MODEL: raw.OPENROOM_HIGHLIGHTER_MODEL || raw.OPENROOM_NOTES_MODEL || all,
     OPENROOM_BOARD_MODEL: raw.OPENROOM_BOARD_MODEL || all,
-    OPENROOM_TEAMMATE_MODEL: raw.OPENROOM_TEAMMATE_MODEL || all,
     OPENROOM_NOTES_WRITER_MODEL: raw.OPENROOM_NOTES_WRITER_MODEL || all,
     OPENROOM_HIGHLIGHTER_EFFORT: raw.OPENROOM_HIGHLIGHTER_EFFORT || raw.OPENROOM_NOTES_EFFORT,
     OPENROOM_BOARD_MS: raw.OPENROOM_BOARD_MS || raw.OPENROOM_SLOW_LOOP_MS,
@@ -114,11 +109,10 @@ export type Provider = keyof typeof PROVIDER_KEYS
 /** "openai/gpt-6-luna" → "openai" */
 export const providerOf = (model: string) => model.split('/')[0] as Provider
 
-/** The four models the app is set to use. */
+/** The three models the app is set to use. */
 const models = (e: Env) => [
   e.OPENROOM_HIGHLIGHTER_MODEL,
   e.OPENROOM_BOARD_MODEL,
-  e.OPENROOM_TEAMMATE_MODEL,
   e.OPENROOM_NOTES_WRITER_MODEL,
 ]
 

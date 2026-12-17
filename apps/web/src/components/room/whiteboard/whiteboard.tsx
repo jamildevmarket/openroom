@@ -560,7 +560,7 @@ function SelectionTools() {
                 e.stopPropagation()
                 if (e.key === 'Escape') setOpen(false)
               }}
-              placeholder={ids.length > 1 ? `Ask about these ${ids.length}…` : 'Ask about this…'}
+              placeholder={ids.length > 1 ? `Tell Claude what to change in these ${ids.length}…` : 'Tell Claude what to change…'}
               className="h-8 border-0 bg-transparent px-1 shadow-none focus-visible:ring-0 dark:bg-transparent"
             />
             <Button

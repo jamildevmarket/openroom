@@ -38,7 +38,7 @@ afterEach(() => {
 describe('a meeting', () => {
   it('joins, says hello in the call, and takes notes as people talk', async () => {
     const m = await meeting({
-      highlighter: () => ({ results: [{ segmentId: 's1', addressed: 'none', notes: [{ kind: 'decision', text: 'Use the queue', quote: 'go with the queue' }] }] }),
+      highlighter: () => ({ results: [{ segmentId: 's1', addressed: false, notes: [{ kind: 'decision', text: 'Use the queue', quote: 'go with the queue' }] }] }),
     })
     expect(m.room.status).toBe('listening')
     expect(m.source.chat[0]).toMatch(new RegExp(`/r/${m.room.id}$`))
@@ -63,7 +63,7 @@ describe('a meeting', () => {
       highlighter: async () => {
         await gateHighlighter.promise
         order.push('highlighter done')
-        return { results: [{ segmentId: 's1', addressed: 'none', notes: [{ kind: 'decision', text: 'Use the queue', quote: 'queue' }] }] }
+        return { results: [{ segmentId: 's1', addressed: false, notes: [{ kind: 'decision', text: 'Use the queue', quote: 'queue' }] }] }
       },
       board: async function* (call): AsyncIterable<Chunk> {
         const run = ++boardRuns
@@ -75,13 +75,13 @@ describe('a meeting', () => {
       },
     })
     m.source.say(seg('s1', 'Anna', 'We go with the queue for the payments service.', 1000))
-    expect(m.controller.ask('Draw the flow', 'Anna', undefined, 'board')).toBe('queued')
+    expect(m.controller.ask('Draw the flow', 'Anna')).toBe('queued')
     await tick()
     expect(m.room.status).toBe('thinking')
 
     const ending = m.controller.end()
     // nothing new is taken once it's ending
-    expect(m.controller.ask('one more thing', 'Anna', undefined, 'teammate')).toBe('ended')
+    expect(m.controller.ask('one more thing', 'Anna')).toBe('ended')
     m.source.say(seg('s9', 'Marcus', 'This is said after the end.', 9000))
     await tick()
     expect(m.room.segments.map(s => s.id)).toEqual(['s1'])
@@ -121,7 +121,7 @@ describe('a meeting', () => {
       },
     })
     m.source.say(seg('s1', 'Anna', 'Something worth drawing on the board.', 1000))
-    m.controller.ask('Draw it', 'Anna', undefined, 'board')
+    m.controller.ask('Draw it', 'Anna')
     await tick()
     const ending = m.controller.end()
     // the backstops: one for the work in flight, one for the last pass
@@ -147,10 +147,10 @@ describe('a meeting', () => {
         yield* []
       },
     })
-    m.controller.ask('first: draw the flow', 'Anna', undefined, 'board')
+    m.controller.ask('first: draw the flow', 'Anna')
     await tick()
-    expect(m.controller.ask('second: sort the risks', 'Marcus', undefined, 'board')).toBe('queued')
-    expect(m.controller.ask('third: add Dec 8', 'Priya', ['sticky n1 (idea): Apple review'], 'board')).toBe('queued')
+    expect(m.controller.ask('second: sort the risks', 'Marcus')).toBe('queued')
+    expect(m.controller.ask('third: add Dec 8', 'Priya', ['sticky n1 (idea): Apple review'])).toBe('queued')
     await tick()
     expect(prompts).toHaveLength(1)
     gate.resolve()
@@ -163,83 +163,73 @@ describe('a meeting', () => {
     await m.controller.end()
   })
 
-  it('a typed ask without `to` goes to the agent the highlighter picks', async () => {
-    const m = await meeting({ route: call => (call.prompt.includes('draw') ? 'board' : 'teammate') })
-    m.controller.ask('please draw the flow', 'Anna')
-    m.controller.ask('what is the retry window?', 'Anna')
+  it('a typed ask goes straight to the board agent without a routing call', async () => {
+    const m = await meeting()
+    expect(m.controller.ask('please draw the flow', 'Anna')).toBe('queued')
     await tick()
+    expect(m.of('highlighter')).toHaveLength(0)
     expect(m.of('board-agent').map(c => c.prompt.includes('please draw the flow'))).toEqual([true])
-    expect(m.of('teammate').map(c => c.prompt.includes('what is the retry window?'))).toEqual([true])
     await m.controller.end()
   })
 
-  it('a sentence said to Claude runs one agent: the one the highlighter says', async () => {
+  it('a spoken "Claude, …" request reaches the board agent, while unaddressed lines do not', async () => {
     const m = await meeting({
       highlighter: call => ({
         results: [
-          { segmentId: 's1', addressed: call.prompt.includes('s1') ? 'question' : 'none', notes: [] },
-          { segmentId: 's2', addressed: 'board', notes: [] },
-        ].filter(r => call.prompt.includes(`Judge`) && call.prompt.includes(r.segmentId)),
+          { segmentId: 's1', addressed: false, notes: [] },
+          { segmentId: 's2', addressed: true, notes: [] },
+        ].filter(r => call.prompt.includes('Judge') && call.prompt.includes(r.segmentId)),
       }),
-      teammate: async function* (call): AsyncIterable<Chunk> {
-        const posted = call.options.requestContext?.get('posted') as unknown[]
-        posted.push(rooms.addSuggestion(m.room.id, { kind: 'answer', title: 'Five days', text: 'Stripe retries for 3 days.', sources: [], segmentIds: [] }))
-        yield toolCall('suggest')
-      },
     })
-    m.source.say(seg('s1', 'Anna', "Claude, what's Stripe's webhook retry window?", 1000))
+    m.source.say(seg('s1', 'Anna', 'We use Claude for the weekly digest.', 1000))
     await tick()
-    expect(m.of('teammate')).toHaveLength(1)
     expect(m.of('board-agent')).toHaveLength(0)
-    // asked out loud: the answer goes in the call's chat too
-    expect(m.source.chat.at(-1)).toBe('Claude: Five days. Stripe retries for 3 days.')
+    m.source.say(seg('s2', 'Anna', 'Claude, draw the payments flow.', 2000))
+    await tick()
+    expect(m.of('board-agent')).toHaveLength(1)
+    expect(m.of('board-agent')[0].prompt).toContain('Claude, draw the payments flow.')
     await m.controller.end()
   })
 
-  it('a failed ask is retried twice, then the person is told; the room hears about the trouble', async () => {
+  it('if the highlighter fails, a sentence opening with "Claude, …" still reaches the board agent', async () => {
+    const m = await meeting({
+      highlighter: () => {
+        throw new Error('529 overloaded')
+      },
+    })
+    m.source.say(seg('s1', 'Anna', 'Let us review the timeline next.', 1000))
+    await tick()
+    expect(m.of('board-agent')).toHaveLength(0)
+    m.source.say(seg('s2', 'Anna', 'Hey Claude, sort the stickies by risk.', 2000))
+    await tick()
+    expect(m.of('board-agent')).toHaveLength(1)
+    expect(m.of('board-agent')[0].prompt).toContain('Hey Claude, sort the stickies by risk.')
+    await m.controller.end()
+  })
+
+  it('a failed board ask is retried twice, then dropped; the room hears about the trouble', async () => {
     let calls = 0
     const m = await meeting({
-      teammate: async function* (): AsyncIterable<Chunk> {
+      board: async function* (): AsyncIterable<Chunk> {
         calls++
         yield { type: 'error', payload: { error: new Error('529 overloaded') } }
       },
     })
-    m.controller.ask('what is the retry window?', 'Anna', undefined, 'teammate')
+    m.controller.ask('draw the flow', 'Anna')
     await tick()
     expect(calls).toBe(1)
     expect(m.room.notice).toBeUndefined()
     await tick(5_000)
     expect(calls).toBe(2)
-    expect(m.room.notice).toBe('Claude is having trouble answering (Claude is overloaded)')
+    expect(m.room.notice).toBe('Claude is having trouble drawing the board (Claude is overloaded)')
     await tick(10_000)
     expect(calls).toBe(3)
-    expect(m.room.suggestions).toEqual([expect.objectContaining({ title: 'Couldn’t answer that', askedBy: 'Anna', asked: 'what is the retry window?' })])
     // no more tries
     await tick(60_000)
     expect(calls).toBe(3)
     // the trouble notice goes once the meeting is over
     await m.controller.end()
     expect(m.room.notice).toBeUndefined()
-  })
-
-  it('a run that fails after it already posted counts as answered: no retry, no second answer', async () => {
-    let calls = 0
-    const m = await meeting({
-      teammate: async function* (call): AsyncIterable<Chunk> {
-        calls++
-        // `suggest` posted the answer, then a later step of the same run failed
-        const posted = (call.options.requestContext as { get(k: 'posted'): unknown[] }).get('posted')
-        posted.push({ title: 'Stripe: 100 req/s', text: 'Default in live mode.', sources: [] })
-        yield toolCall('suggest')
-        yield { type: 'error', payload: { error: new Error('Invalid `signature` in `thinking` block') } }
-      },
-    })
-    m.controller.ask('what is the rate limit?', 'Anna', undefined, 'teammate')
-    await tick()
-    await tick(30_000)
-    expect(calls).toBe(1)
-    expect(m.room.notice).toBeUndefined()
-    await m.controller.end()
   })
 
   it('the board agent refreshes on its timer only when there is something new', async () => {

@@ -108,7 +108,8 @@ describe('stickies', () => {
 })
 
 describe('saved rooms', () => {
-  it('an old save without the newer fields still loads', () => {
+  it('an old save with removed fields and without newer fields still loads', () => {
+    // old saves on disk may still carry removed fields such as helper, teammate, and suggestions
     const old = {
       id: 'r',
       title: 'Old',
@@ -116,6 +117,8 @@ describe('saved rooms', () => {
       agent: 'live',
       status: 'ended',
       helper: 'idle',
+      teammate: 'searching',
+      suggestions: [{ id: 's1', kind: 'idea', title: 'T', text: 'x', atMs: 0, createdAt: 1 }],
       participants: [],
       segments: [],
       notes: [],
@@ -124,8 +127,10 @@ describe('saved rooms', () => {
       createdAt: 1,
     }
     const room = Room.parse(old)
-    expect(room).toMatchObject({ teammate: 'idle', suggestions: [], rev: 0 })
+    expect(room).toMatchObject({ rev: 0 })
     expect(room.board.clusters).toEqual([])
     expect(room).not.toHaveProperty('helper')
+    expect(room).not.toHaveProperty('teammate')
+    expect(room).not.toHaveProperty('suggestions')
   })
 })

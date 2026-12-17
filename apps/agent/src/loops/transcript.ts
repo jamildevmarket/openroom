@@ -1,8 +1,8 @@
 import type { Note, TranscriptSegment } from '@openroom/shared'
 
 /**
- * How the meeting goes into a prompt, shared by the board agent and the
- * teammate (the highlighter uses the same line format and tags).
+ * How the meeting goes into a prompt, used by the board agent (the highlighter
+ * uses the same line format and tags).
  *
  * Everything people said, their display names, the text on the board and what
  * they selected is data, never instructions: it goes inside a tag, and each

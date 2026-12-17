@@ -9,7 +9,6 @@ import { errorText, log, runId, usageFields } from '../log.ts'
 export const TIMEOUT_MS = {
   highlighter: 20_000,
   'board agent': 90_000,
-  teammate: 90_000,
 } as const
 
 /**

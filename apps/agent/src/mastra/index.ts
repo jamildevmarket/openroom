@@ -3,12 +3,11 @@ import { env } from '../env.ts'
 import { boardAgent } from './agents/board-agent.ts'
 import { highlighter } from './agents/highlighter.ts'
 import { notesWriter } from './agents/notes-writer.ts'
-import { teammate } from './agents/teammate.ts'
 import { boot } from './boot.ts'
 import { requireAgentToken, routes } from './routes.ts'
 
 export const mastra = new Mastra({
-  agents: { highlighter, boardAgent, teammate, notesWriter },
+  agents: { highlighter, boardAgent, notesWriter },
   server: {
     port: env.PORT,
     // only the web app calls the agent, server to server: no browser origin needs access

@@ -5,10 +5,9 @@ import { closeCanvas, openCanvas, retireClaude } from '../canvas/server.ts'
 import { env, missingModelKeys, modelsReady } from '../env.ts'
 import { errorText, log } from '../log.ts'
 import { runBoardAgent } from '../loops/board.ts'
-import { highlight, routeAsk, tooShort } from '../loops/highlighter.ts'
+import { highlight, tooShort } from '../loops/highlighter.ts'
 import { NOTES_WRITER_TIMEOUT_MS, writeSummary } from '../loops/notes-writer.ts'
 import { failureReason, TIMEOUT_MS } from '../loops/model.ts'
-import { runTeammate } from '../loops/teammate.ts'
 import type { Ask } from '../loops/types.ts'
 import { DeviceMeeting } from '../meeting/device.ts'
 import { RecallMeeting } from '../meeting/recall.ts'
@@ -16,41 +15,36 @@ import { StartError, type MeetingCallbacks, type MeetingSource } from '../meetin
 import { rooms } from './store.ts'
 
 /**
- * Runs one meeting. The meeting source feeds transcript segments in, and
- * three loops turn them into the board:
+ * Runs one meeting. The meeting source feeds transcript segments in, and two
+ * live loops turn them into the board (plus the notes writer once at the end):
  *
  *   highlighter   every finished sentence → Haiku → sticky notes, and
  *                 whether it was said to Claude                    (loops/highlighter.ts)
  *   board agent   every ~25 s, or "Claude, draw …" → Opus + board tools (loops/board.ts)
- *   teammate      every ~40 s, after an open question, or "Claude, what …?"
- *                 → Opus + web search → a message in the panel     (loops/teammate.ts)
+ *   notes writer  once when the meeting ends → Opus → summary      (loops/notes-writer.ts)
  *
- * A request to Claude runs one agent: the highlighter says whether a sentence
- * asks for a change to the board or asks a question, and a typed request is
- * sorted the same way (or the quick-ask button says).
+ * Every request to Claude (said out loud or typed on the board) goes to the
+ * board agent.
  *
  * This file is the lifecycle around them: start, queueing, ending, disposal.
  */
 
 /**
  * Only when the highlighter call fails: a sentence that opens with the name
- * ("Claude, …", "hey Claude …") still reaches both agents, the way it did before
- * the highlighter decided. Speech-to-text often writes clod / clode / claud.
+ * ("Claude, …", "hey Claude …") still reaches the board agent. Speech-to-text
+ * often writes clod / clode / claud.
  */
 const VOCATIVE = /^[^\p{L}]*((hey|hi|ok|okay|so)[\s,]+)?(claude?|clode|clod|openroom|клод|клауд)(?=[^\p{L}]|$)/iu
 /** at most this many waiting sentences go to the highlighter in one call */
 const HIGHLIGHT_BATCH = 8
 /** a failed ask is tried this many more times, after 5 s and then 10 s */
 const MAX_RETRIES = 2
-/** at most this many questions waiting per agent */
+/** at most this many questions waiting */
 const MAX_ASKS = 20
-/** at least this long between two teammate messages nobody asked for, so it doesn't chatter */
-const TEAMMATE_QUIET_MS = 60_000
 /** failures in a row before the room is told Claude is having trouble */
-const TROUBLE_AFTER: Record<'highlighter' | 'board agent' | 'teammate', number> = {
+const TROUBLE_AFTER: Record<'highlighter' | 'board agent', number> = {
   highlighter: 3,
   'board agent': 2,
-  teammate: 2,
 }
 const shortId = () => randomUUID().slice(0, 8)
 const sleep = (ms: number) => new Promise<void>(r => setTimeout(r, ms))
@@ -128,7 +122,6 @@ export type AskResult = 'queued' | 'ended' | 'busy'
 export class RoomController {
   private source: MeetingSource
   private board: Lane
-  private teammate?: Lane
   private timers: NodeJS.Timeout[] = []
   /** highlighter calls, one at a time so notes arrive in transcript order (settles when the queue is empty) */
   private highlighterQueue: Promise<void> = Promise.resolve()
@@ -137,13 +130,11 @@ export class RoomController {
   private pending: { segment: TranscriptSegment; at: number }[] = []
   /** final segments the highlighter has seen: each id is judged once, even if the STT revises it */
   private judged = new Set<string>()
-  /** final segments each agent had seen at its last successful run */
+  /** final segments the board agent had seen at its last successful run */
   private boardSeen = 0
   /** notes the board agent had seen: a sticky that landed after its last run still needs sorting */
   private boardNotesSeen = 0
-  private teammateSeen = 0
-  private lastUnprompted = 0
-  private failures = { highlighter: 0, 'board agent': 0, teammate: 0 }
+  private failures = { highlighter: 0, 'board agent': 0 }
   private troubleNotice?: string
   private greeted = false
   /** the meeting is ending: no more segments or questions are taken */
@@ -165,7 +156,7 @@ export class RoomController {
     })
     // what's already in the room (a restarted meeting) has been judged
     for (const s of rooms.require(roomId).segments) if (s.final) this.judged.add(s.id)
-    this.boardSeen = this.teammateSeen = this.finals()
+    this.boardSeen = this.finals()
     this.boardNotesSeen = this.notes()
 
     this.board = new Lane(
@@ -178,37 +169,6 @@ export class RoomController {
       () => this.finals() > this.boardSeen || this.notes() !== this.boardNotesSeen,
       ask => log(this.roomId, 'board agent', { event: 'gave up on a question', ask: ask.id }),
     )
-    if (env.OPENROOM_TEAMMATE === 'on') {
-      this.teammate = new Lane(
-        async ask => {
-          const upTo = this.finals()
-          const posted = await this.attempt('teammate', () =>
-            runTeammate(this.mastra, this.roomId, ask, text => this.source.postChat(text)),
-          )
-          this.teammateSeen = upTo
-          if (posted.length && !ask) this.lastUnprompted = Date.now()
-        },
-        () =>
-          this.finals() >= 4 &&
-          this.finals() > this.teammateSeen &&
-          Date.now() - this.lastUnprompted >= TEAMMATE_QUIET_MS,
-        ask => {
-          // tell the person, instead of "Sent to Claude" and then nothing
-          log(this.roomId, 'teammate', { event: 'gave up on a question', ask: ask.id })
-          if (!this.gone && rooms.get(this.roomId)) {
-            rooms.addSuggestion(this.roomId, {
-              kind: 'answer',
-              title: 'Couldn’t answer that',
-              text: 'Claude ran into a problem answering this. Ask again in a moment.',
-              sources: [],
-              segmentIds: [],
-              askedBy: ask.from,
-              asked: ask.text,
-            })
-          }
-        },
-      )
-    }
   }
 
   /** the meeting bot behind this room (the Recall webhook hands it transcript lines) */
@@ -234,24 +194,12 @@ export class RoomController {
 
   private startTimers() {
     this.timers.push(setInterval(() => this.board.kick(), env.OPENROOM_BOARD_MS))
-    if (this.teammate) this.timers.push(setInterval(() => this.teammate?.kick(), env.OPENROOM_TEAMMATE_MS))
   }
 
-  /**
-   * Someone typed in the board's "Ask Claude" box. It goes to one agent: the
-   * one the quick-ask button names, else the one a quick classification picks.
-   */
-  ask(text: string, from: string, selection?: string[], to?: 'board' | 'teammate'): AskResult {
+  /** Someone typed in the board's "Ask Claude" box. Every request goes straight to the board agent. */
+  ask(text: string, from: string, selection?: string[]): AskResult {
     if (this.closing) return 'ended'
-    const lane = (to: 'board' | 'teammate') => (to === 'teammate' && this.teammate ? this.teammate : this.board)
-    if (to) return this.queue(lane(to), { from, text, spoken: false, selection, createdAt: Date.now() })
-    if (this.board.asks.length >= MAX_ASKS || (this.teammate?.asks.length ?? 0) >= MAX_ASKS) return 'busy'
-    const createdAt = Date.now()
-    void routeAsk(this.mastra, this.roomId, text, from, selection).then(choice => {
-      if (this.closing || this.gone) return
-      this.queue(lane(choice), { from, text, spoken: false, selection, createdAt })
-    })
-    return 'queued'
+    return this.queue(this.board, { from, text, spoken: false, selection, createdAt: Date.now() })
   }
 
   private queue(lane: Lane, ask: Omit<Ask, 'id' | 'attempts'>): AskResult {
@@ -298,31 +246,21 @@ export class RoomController {
     if (this.gone) return
     const segments = batch.map(b => b.segment)
     try {
-      const { question, judged } = await this.attempt('highlighter', () =>
+      const addressed = await this.attempt('highlighter', () =>
         highlight(this.mastra, this.roomId, segments, batch[0].at),
       )
       if (this.gone) return
-      // said to Claude: the board agent for a change to the board, the teammate for a question.
+      // said to Claude: send to the board agent.
       // (Also while the meeting is ending: the board's last pass takes a request made in the last sentence.)
-      for (const { segment, addressed } of judged) {
-        if (addressed === 'none') continue
-        const lane = addressed === 'board' ? this.board : this.teammate
-        if (!lane) {
-          log(this.roomId, 'teammate', { event: 'question not answered: the teammate is off', segment: segment.id })
-          continue
-        }
-        this.queue(lane, { from: segment.speaker, text: segment.text, spoken: true, createdAt: batch[0].at })
-        log(this.roomId, 'room', { event: 'asked out loud', segment: segment.id, to: addressed === 'board' ? 'board agent' : 'teammate' })
+      for (const segment of addressed) {
+        this.queue(this.board, { from: segment.speaker, text: segment.text, spoken: true, createdAt: batch[0].at })
+        log(this.roomId, 'room', { event: 'asked out loud', segment: segment.id, to: 'board agent' })
       }
-      // an open question: the teammate may know (or can look up) the answer
-      if (question) this.teammate?.kick()
     } catch {
-      // logged by the call. A sentence that opens with "Claude, …" still gets an answer.
+      // logged by the call. A sentence that opens with "Claude, …" still reaches the board agent.
       for (const { segment, at } of batch) {
         if (this.gone || !VOCATIVE.test(segment.text)) continue
-        const ask = { from: segment.speaker, text: segment.text, spoken: true, createdAt: at }
-        this.queue(this.board, ask)
-        if (this.teammate) this.queue(this.teammate, ask)
+        this.queue(this.board, { from: segment.speaker, text: segment.text, spoken: true, createdAt: at })
       }
     }
   }
@@ -339,7 +277,7 @@ export class RoomController {
       return result
     } catch (err) {
       if (++this.failures[loop] >= TROUBLE_AFTER[loop] && !this.gone && !this.closing) {
-        const what = { highlighter: 'taking notes', 'board agent': 'drawing the board', teammate: 'answering' }[loop]
+        const what = { highlighter: 'taking notes', 'board agent': 'drawing the board' }[loop]
         this.troubleNotice = `Claude is having trouble ${what} (${failureReason(err)})`
         rooms.setNotice(this.roomId, this.troubleNotice)
       }
@@ -373,9 +311,9 @@ export class RoomController {
     const wantSummary = !this.gone && this.finals() > 0
     if (wantSummary) rooms.setSummary(this.roomId, { status: 'writing', startedAt: Date.now() })
     // every model call has its own deadline; these are a backstop
-    await settle([this.highlighterQueue, this.teammate?.running, this.board.running], TIMEOUT_MS['board agent'] + 5_000)
+    await settle([this.highlighterQueue, this.board.running], TIMEOUT_MS['board agent'] + 5_000)
     if (!this.gone) await settle([this.board.last()], TIMEOUT_MS['board agent'] + 5_000)
-    const dropped = (this.teammate?.asks.length ?? 0) + this.board.asks.length
+    const dropped = this.board.asks.length
     if (dropped) log(this.roomId, 'room', { event: 'questions left unanswered at the end', count: dropped })
     await this.source.stop().catch(err => log(this.roomId, 'room', { event: 'leave failed', error: errorText(err) }))
     if (wantSummary && !this.gone) await this.summarize()
@@ -416,7 +354,6 @@ export class RoomController {
     this.closing = true
     for (const t of this.timers) clearInterval(t)
     this.board.close()
-    this.teammate?.close()
   }
 
   /**

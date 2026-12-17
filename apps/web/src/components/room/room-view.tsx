@@ -68,7 +68,6 @@ export function RoomView({ roomId }: { roomId: string }) {
 }
 
 type Artifact = 'board' | 'notes'
-type Feed = 'transcript' | 'claude'
 
 const narrow = () => window.matchMedia('(max-width: 1023px)').matches
 
@@ -76,7 +75,6 @@ const narrow = () => window.matchMedia('(max-width: 1023px)').matches
 function Workspace({ room, online }: { room: Room; online: boolean }) {
   const [panelOpen, setPanelOpen] = useState(() => !narrow())
   const [artifact, setArtifact] = useState<Artifact>('board')
-  const [feed, setFeed] = useState<Feed>('transcript')
   const [board, setBoard] = useState<BoardState>('loading')
   const [renaming, setRenaming] = useState(false)
   const name = useName()
@@ -89,12 +87,10 @@ function Workspace({ room, online }: { room: Room; online: boolean }) {
 
   function ask() {
     setPanelOpen(true)
-    setFeed('claude')
     requestAnimationFrame(() => document.getElementById('meeting-ask')?.focus())
   }
 
   function showTranscript(open: boolean) {
-    setFeed('transcript')
     if (open && !panelOpen) {
       opener.current = document.activeElement instanceof HTMLElement ? document.activeElement : null
       setPanelOpen(true)
@@ -182,14 +178,12 @@ function Workspace({ room, online }: { room: Room; online: boolean }) {
               askable={askable}
               name={name ?? ''}
               visible={panelOpen}
-              feed={feed}
-              setFeed={setFeed}
               onClose={closePanel}
             />
           </div>
         </div>
         {/* only when the board and the transcript are side by side */}
-        {panelOpen && !narrow() && artifact === 'board' && feed === 'transcript' && <FlyingQuotes notes={notes} />}
+        {panelOpen && !narrow() && artifact === 'board' && <FlyingQuotes notes={notes} />}
       </div>
       <NameDialog
         open={name === null || renaming}

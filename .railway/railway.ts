@@ -37,7 +37,7 @@ export default defineRailway(() => {
       ANTHROPIC_API_KEY: preserve(),
       OPENAI_API_KEY: preserve(),
       GOOGLE_GENERATIVE_AI_API_KEY: preserve(),
-      // one model for all four parts, e.g. openai/gpt-6-luna; empty = Claude
+      // one model for all three parts, e.g. openai/gpt-6-luna; empty = Claude
       OPENROOM_MODEL: preserve(),
       TEAM_PASSWORD: preserve(),
       // signs session cookies (shared with web); rotating it signs everyone out

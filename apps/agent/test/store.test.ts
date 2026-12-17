@@ -170,9 +170,10 @@ describe('saved meetings', () => {
     expect(readdirSync(join(dir, 'rooms')).some(f => f.startsWith('broken.json.corrupt-'))).toBe(true)
   })
 
-  it('brings old saves up to date: topic ids, an idle teammate, no half-written summary', () => {
+  it('brings old saves up to date: topic ids, no half-written summary, removed fields stripped', () => {
     const dir = mkdtempSync(join(tmpdir(), 'openroom-store-'))
     const persist = createPersist(dir)
+    // old saves on disk may still carry removed fields such as helper, teammate, and suggestions
     const old = {
       id: 'old1',
       title: 'Old',
@@ -180,6 +181,8 @@ describe('saved meetings', () => {
       agent: 'scripted',
       status: 'listening',
       helper: 'searching',
+      teammate: 'searching',
+      suggestions: [{ id: 's1', kind: 'idea', title: 'T', text: 'x', atMs: 0, createdAt: 1 }],
       participants: [],
       segments: [],
       notes: [],
@@ -191,7 +194,8 @@ describe('saved meetings', () => {
     writeFileSync(join(dir, 'rooms', 'old1.json'), JSON.stringify(old))
     const [room] = new RoomStore().load(persist)
     expect(room.board.topics[0].id).toBe('topic-1')
-    expect(room.teammate).toBe('idle')
+    expect(room).not.toHaveProperty('teammate')
+    expect(room).not.toHaveProperty('suggestions')
     expect(room.summary).toBeUndefined()
   })
 })

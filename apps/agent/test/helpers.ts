@@ -29,8 +29,6 @@ export function makeRoom(over: Partial<Room> = {}): Room {
     notes: [],
     board: emptyBoard(),
     activity: [],
-    suggestions: [],
-    teammate: 'idle',
     createdAt: 0,
     ...over,
   }
@@ -69,11 +67,8 @@ export type Chunk = { type: 'tool-call'; payload: { toolName: string } } | { typ
 type Handlers = {
   /** the highlighter judging lines: return its structured output */
   highlighter?: (call: Call) => Promise<unknown> | unknown
-  /** the highlighter sorting a typed ask (instructions are ROUTE_INSTRUCTIONS) */
-  route?: (call: Call) => Promise<'board' | 'teammate'> | 'board' | 'teammate'
   /** the board agent: an async generator of chunks (do the "tool calls" against the store yourself) */
   board?: (call: Call) => AsyncIterable<Chunk>
-  teammate?: (call: Call) => AsyncIterable<Chunk>
   /** the notes writer: return the summary content */
   notesWriter?: (call: Call) => Promise<unknown> | unknown
 }
@@ -97,10 +92,6 @@ export function fakeMastra(handlers: Handlers = {}) {
     getModel: () => ({ modelId: `fake/${id}` }),
     async generate(input: unknown, options: CallOptions = {}) {
       const call: Call = { agent: id, prompt: promptText(input), options }
-      if (id === 'highlighter' && options.instructions) {
-        calls.push({ ...call, agent: 'route' })
-        return { object: { to: await (handlers.route?.(call) ?? 'teammate') }, totalUsage: {} }
-      }
       calls.push(call)
       if (id === 'highlighter') return { object: (await handlers.highlighter?.(call)) ?? { results: [] }, totalUsage: {} }
       if (id === 'notes-writer') {
@@ -113,11 +104,11 @@ export function fakeMastra(handlers: Handlers = {}) {
     async stream(input: unknown, options: CallOptions = {}) {
       const call: Call = { agent: id, prompt: promptText(input), options }
       calls.push(call)
-      const run = id === 'board-agent' ? handlers.board : id === 'teammate' ? handlers.teammate : undefined
+      const run = id === 'board-agent' ? handlers.board : undefined
       return { fullStream: (run ?? silent)(call), totalUsage: Promise.resolve({ inputTokens: 1, outputTokens: 1 }) }
     },
   })
-  const agents = new Map(['highlighter', 'board-agent', 'teammate', 'notes-writer'].map(id => [id, agent(id)]))
+  const agents = new Map(['highlighter', 'board-agent', 'notes-writer'].map(id => [id, agent(id)]))
   const mastra = { getAgentById: (id: string) => agents.get(id) } as unknown as Mastra
   return { mastra, calls, of: (name: string) => calls.filter(c => c.agent === name) }
 }

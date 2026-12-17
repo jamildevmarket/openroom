@@ -4,7 +4,6 @@ import { missingModelKeys, parseEnv } from '../src/env.ts'
 const models = (e: ReturnType<typeof parseEnv>) => [
   e.OPENROOM_HIGHLIGHTER_MODEL,
   e.OPENROOM_BOARD_MODEL,
-  e.OPENROOM_TEAMMATE_MODEL,
   e.OPENROOM_NOTES_WRITER_MODEL,
 ]
 
@@ -15,14 +14,13 @@ describe('choosing the models', () => {
       'anthropic/claude-haiku-5-5',
       'anthropic/claude-opus-5-5',
       'anthropic/claude-opus-5-5',
-      'anthropic/claude-opus-5-5',
     ])
     expect(missingModelKeys(e)).toEqual(['ANTHROPIC_API_KEY'])
   })
 
-  it('OPENROOM_MODEL sets all four, and a per-part setting wins over it', () => {
+  it('OPENROOM_MODEL sets all three, and a per-part setting wins over it', () => {
     const e = parseEnv({ OPENROOM_MODEL: 'openai/gpt-6-luna', OPENROOM_BOARD_MODEL: 'openai/gpt-6-sol' })
-    expect(models(e)).toEqual(['openai/gpt-6-luna', 'openai/gpt-6-sol', 'openai/gpt-6-luna', 'openai/gpt-6-luna'])
+    expect(models(e)).toEqual(['openai/gpt-6-luna', 'openai/gpt-6-sol', 'openai/gpt-6-luna'])
   })
 
   it('asks only for the keys the chosen models need', () => {

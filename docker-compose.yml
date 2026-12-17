@@ -27,7 +27,6 @@ services:
       OPENROOM_TRANSCRIPT_LANGUAGE: ${OPENROOM_TRANSCRIPT_LANGUAGE:-multi}
       DEEPGRAM_API_KEY: ${DEEPGRAM_API_KEY:-}
       DEEPGRAM_API_URL: ${DEEPGRAM_API_URL:-}
-      OPENROOM_TEAMMATE: ${OPENROOM_TEAMMATE:-on}
     volumes:
       - openroom-data:/data
     healthcheck:

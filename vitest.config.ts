@@ -33,7 +33,6 @@ export default defineConfig({
             SESSION_SECRET: '',
             AGENT_TOKEN: '',
             RECALL_API_KEY: '',
-            OPENROOM_TEAMMATE: 'on',
             SYNC_PORT: '4599',
           },
         },

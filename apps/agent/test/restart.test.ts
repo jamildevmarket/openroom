@@ -79,8 +79,6 @@ describe('after a restart', () => {
     notes: [],
     board: emptyBoard(),
     activity: [],
-    suggestions: [],
-    teammate: 'searching',
     createdAt: 1,
     ...over,
   })
@@ -104,9 +102,9 @@ describe('after a restart', () => {
     const { mastra } = fakeMastra()
     for (const room of live) await reattachRoom(mastra, room)
 
-    // picked up: same bot, back to listening, nobody busy
+    // picked up: same bot, back to listening
     expect(getController('alive')).toBeDefined()
-    expect(rooms.get('alive')).toMatchObject({ status: 'listening', teammate: 'idle' })
+    expect(rooms.get('alive')).toMatchObject({ status: 'listening' })
     expect(rooms.get('alive')?.notice).toBeUndefined()
     expect(openCanvas).toHaveBeenCalledWith('alive')
     expect(requests).toContain('GET /api/v1/bot/bot-1/')

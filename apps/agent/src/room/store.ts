@@ -10,8 +10,6 @@ import {
   type Room,
   type RoomEvent,
   type RoomSummary,
-  type Suggestion,
-  type TeammateState,
   type TranscriptSegment,
 } from '@openroom/shared'
 import { boardOps, type BoardOpName, type OpResult } from './board-ops.ts'
@@ -58,8 +56,6 @@ function listEntry(r: Room): RoomSummary {
 
 /** A room just read from disk, brought up to date. */
 function tidy(room: Room) {
-  // nobody is busy in a room that was just loaded
-  room.teammate = 'idle'
   // meetings saved before topics had ids: give them one, so set_topic can update them
   room.board.topics.forEach((t, i) => {
     t.id ||= `topic-${i + 1}`
@@ -130,8 +126,6 @@ export class RoomStore {
       notes: [],
       board: emptyBoard(),
       activity: [],
-      suggestions: [],
-      teammate: 'idle',
       rev: 0,
       createdAt: Date.now(),
     }
@@ -242,23 +236,6 @@ export class RoomStore {
     this.emit(roomId, { type: 'activity', activity })
     // the model sees what happened, in the words people see in the transcript
     return { ok: true, changed: true, text: result.text }
-  }
-
-  /** Claude chiming in as a teammate (see agents/teammate.ts). */
-  addSuggestion(roomId: string, s: Omit<Suggestion, 'id' | 'createdAt' | 'atMs'>): Suggestion {
-    const room = this.require(roomId)
-    const full: Suggestion = { ...s, id: shortId(), atMs: this.nowMs(room), createdAt: Date.now() }
-    room.suggestions.push(full)
-    this.emit(roomId, { type: 'suggestion', suggestion: full })
-    return full
-  }
-
-  /** What the teammate is doing ("thinking", "searching"), shown under the transcript. */
-  setTeammate(roomId: string, teammate: TeammateState) {
-    const room = this.get(roomId)
-    if (!room || room.teammate === teammate) return
-    room.teammate = teammate
-    this.emit(roomId, { type: 'teammate', teammate })
   }
 
   /** Move the status along (see NEXT). Returns false when the move isn't allowed, e.g. out of `ended`. */

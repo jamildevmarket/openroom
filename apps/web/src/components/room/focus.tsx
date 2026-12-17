@@ -61,7 +61,7 @@ export function flash(el: Element | null) {
 type ProviderProps = {
   children: React.ReactNode
   showBoard: () => void
-  /** switch the panel to the transcript; `open` also opens the panel if it's closed */
+  /** open the transcript panel if `open` is true */
   showTranscript: (open: boolean) => void
 }
 

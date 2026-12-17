@@ -29,10 +29,6 @@ export function reduceRoom(room: Room | null, event: RoomEvent): Room | null {
       return { ...room, board: event.board }
     case 'activity':
       return { ...room, activity: [...room.activity, event.activity] }
-    case 'suggestion':
-      return { ...room, suggestions: [...(room.suggestions ?? []), event.suggestion] }
-    case 'teammate':
-      return { ...room, teammate: event.teammate }
     case 'status':
       return { ...room, status: event.status }
     case 'notice':
@@ -141,7 +137,7 @@ async function post(path: string, body?: unknown) {
   }
 }
 
-type Ask = { text: string; from?: string; selection?: string[]; to?: 'board' | 'teammate' }
+type Ask = { text: string; from?: string; selection?: string[] }
 
 /** Ask Claude. `selection` is the text of what the person selected on the board ("about this"). */
 export async function askClaude(roomId: string, ask: Ask) {

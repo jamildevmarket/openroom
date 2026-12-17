@@ -179,7 +179,7 @@ export const routes = [
       if (room.status === 'ended' || !controller) return c.json({ error: 'Meeting has ended' }, 409)
       const body = await parseBody(c.req, AskBody)
       if (!body.ok) return c.json({ error: body.error, issues: body.issues }, 400)
-      const result = controller.ask(body.data.text, body.data.from, body.data.selection, body.data.to)
+      const result = controller.ask(body.data.text, body.data.from, body.data.selection)
       if (result === 'ended') return c.json({ error: 'Meeting has ended' }, 409)
       if (result === 'busy') return c.json({ error: 'Claude has too many questions waiting. Try again in a moment.' }, 429)
       return c.json({ ok: true })
