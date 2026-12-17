@@ -131,7 +131,7 @@ function MeetingStatus({ room }: { room: Room }) {
   const busy = room.status === 'thinking' || room.status === 'drawing'
   // a notice ("Claude is having trouble…", "Waiting to be let in") wins over the plain status
   const trouble = !!room.notice && !joining && !ended
-  const { label, icon } = STATUS[room.status]
+  const { label, icon } = room.source === 'device' && joining ? { label: 'Waiting for audio', icon: Loader2 } : STATUS[room.status]
   const Icon = trouble ? TriangleAlert : icon
   const message = room.notice || label
   return (
@@ -271,7 +271,9 @@ function EndMeeting({ room, open, setOpen }: { room: Room; open: boolean; setOpe
           <AlertDialogDescription>
             {replay
               ? 'The replay stops here. The board and notes stay.'
-              : 'The bot leaves the call and Claude stops listening. The board and notes stay.'}
+              : room.source === 'device'
+                ? 'Capturing stops and Claude stops listening. The board and notes stay.'
+                : 'The bot leaves the call and Claude stops listening. The board and notes stay.'}
           </AlertDialogDescription>
         </AlertDialogHeader>
         {error && (

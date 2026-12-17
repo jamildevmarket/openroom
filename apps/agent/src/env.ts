@@ -44,6 +44,10 @@ const Env = z.object({
   RECALL_WEBHOOK_URL: z.preprocess(blank, z.url().optional()),
   /** Deepgram language: multi (several languages mixed), or one language such as ar, en, tr */
   OPENROOM_TRANSCRIPT_LANGUAGE: z.preprocess(blank, z.string().trim().default('multi')),
+  /** Deepgram, for meetings captured on a device instead of by a bot (meeting/device.ts) */
+  DEEPGRAM_API_KEY: str(),
+  /** wss://api.deepgram.com, or wss://api.eu.deepgram.com to keep audio in the EU */
+  DEEPGRAM_API_URL: z.preprocess(blank, z.string().trim().regex(/^wss?:\/\//, 'a ws:// or wss:// URL').default('wss://api.deepgram.com')),
   VEXA_API_URL: z.preprocess(blank, z.url().optional()),
   VEXA_API_KEY: str(),
   VEXA_LANGUAGE: str(),

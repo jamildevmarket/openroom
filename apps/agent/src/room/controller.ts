@@ -10,6 +10,7 @@ import { NOTES_WRITER_TIMEOUT_MS, replaySummary, writeSummary } from '../loops/n
 import { failureReason, TIMEOUT_MS } from '../loops/model.ts'
 import { runTeammate } from '../loops/teammate.ts'
 import type { Ask } from '../loops/types.ts'
+import { DeviceMeeting } from '../meeting/device.ts'
 import { loadScript, MockMeeting } from '../meeting/mock.ts'
 import { RecallMeeting } from '../meeting/recall.ts'
 import { StartError, type MeetingCallbacks, type MeetingSource } from '../meeting/types.ts'
@@ -376,6 +377,7 @@ export class RoomController {
 
   private async finish() {
     this.close()
+    this.source.stopListening?.()
     // the Notes tab says "Writing the summary…" from here until it lands
     const wantSummary = !this.gone && this.finals() > 0
     if (wantSummary) rooms.setSummary(this.roomId, { status: 'writing', startedAt: Date.now() })
@@ -435,7 +437,9 @@ export class RoomController {
    */
   async shutdown() {
     this.close()
-    const stay = env.OPENROOM_SHUTDOWN_BOTS === 'stay' && Boolean(this.source.resume) && Boolean(this.source.botId)
+    // a bot can be found again by its id; a capturing browser reconnects by itself
+    const findable = Boolean(this.source.botId) || this.source instanceof DeviceMeeting
+    const stay = env.OPENROOM_SHUTDOWN_BOTS === 'stay' && Boolean(this.source.resume) && findable
     if (stay) {
       rooms.setNotice(this.roomId, 'The server is restarting · Claude will be back in a moment')
       log(this.roomId, 'room', { event: 'shutdown, bot stays in the call' })
@@ -480,6 +484,15 @@ async function prepare(body: CreateRoomBody, hasKey: boolean) {
       meetingDate,
       agent,
       makeSource: (_roomId: string) => (cb: MeetingCallbacks) => new MockMeeting(cb, lines, body.speed),
+    }
+  }
+  if (body.source === 'device') {
+    if (!hasKey) throw new StartError(`The AI models aren’t set up on the server (${missingModelKeys(env).join(', ')})`, 503)
+    return {
+      source: 'device' as const,
+      meetingDate: undefined,
+      agent: undefined,
+      makeSource: (roomId: string) => (cb: MeetingCallbacks) => new DeviceMeeting(cb, roomId),
     }
   }
   // a real call: the bot the server is set to use; else the one asked for, if it's set up; else the only one set up
@@ -541,10 +554,17 @@ export async function reattachRoom(mastra: Mastra, room: Room) {
   let controller: RoomController | undefined
   try {
     if (room.source === 'mock') throw new Error('a replay can’t be picked up again')
-    if (!room.meetingUrl || !room.botId) throw new Error('no saved bot to follow')
-    const { meetingUrl, botId } = room
-    const make = (cb: MeetingCallbacks): MeetingSource =>
-      room.source === 'recall' ? new RecallMeeting(cb, meetingUrl, room.id, botId) : new VexaMeeting(cb, meetingUrl, room.id)
+    let make: (cb: MeetingCallbacks) => MeetingSource
+    if (room.source === 'device') {
+      // the meeting clock goes on from the last line
+      const at = Math.max(0, ...room.segments.map(s => s.startMs))
+      make = cb => new DeviceMeeting(cb, room.id, at)
+    } else {
+      if (!room.meetingUrl || !room.botId) throw new Error('no saved bot to follow')
+      const { meetingUrl, botId } = room
+      make = cb =>
+        room.source === 'recall' ? new RecallMeeting(cb, meetingUrl, room.id, botId) : new VexaMeeting(cb, meetingUrl, room.id)
+    }
     controller = new RoomController(mastra, room.id, make)
     controllers.set(room.id, controller)
     await controller.resume()

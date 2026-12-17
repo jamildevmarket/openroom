@@ -14,6 +14,7 @@ import { useName } from '@/lib/name'
 import { useRoom } from '@/lib/use-room'
 import { cn } from '@/lib/utils'
 import { BoardSummary } from './board-summary'
+import { CaptureBar } from './capture-bar'
 import { FocusProvider, useFocus, type BoardApi } from './focus'
 import { MeetingNotes } from './meeting-notes'
 import { NameDialog } from './name-dialog'
@@ -123,6 +124,8 @@ function Workspace({ room, online }: { room: Room; online: boolean }) {
           togglePanel={() => (panelOpen ? closePanel() : setPanelOpen(true))}
           rename={() => setRenaming(true)}
         />
+        {/* no bot in the call: this device captures the audio */}
+        {room.source === 'device' && room.status !== 'ended' && <CaptureBar roomId={room.id} name={name ?? ''} />}
         <div className="relative flex min-h-0 flex-1">
           <Tabs
             value={artifact}

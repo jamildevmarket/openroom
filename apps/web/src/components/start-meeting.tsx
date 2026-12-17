@@ -2,7 +2,7 @@
 
 import { useRouter } from 'next/navigation'
 import { useState } from 'react'
-import { ArrowRight, FastForward, Loader2, LogOut, Play, Video } from 'lucide-react'
+import { ArrowRight, FastForward, Loader2, LogOut, Mic, Play, Video } from 'lucide-react'
 import { normalizeMeetUrl } from '@openroom/shared'
 import { signOut } from '@/app/login/actions'
 import { Button } from '@/components/ui/button'
@@ -12,7 +12,7 @@ import { createRoom } from '@/lib/use-room'
 import { MeetingList } from './meeting-list'
 import { BoardArt, Wordmark } from './brand'
 
-type Mode = 'meet' | 'demo' | 'fast'
+type Mode = 'meet' | 'device' | 'demo' | 'fast'
 
 export function StartMeeting() {
   return (
@@ -31,7 +31,8 @@ export function StartMeeting() {
           <BoardArt className="absolute top-1/2 right-6 -z-10 hidden w-[36%] -translate-y-1/2 lg:block" />
           <h1 className="text-3xl font-semibold tracking-tight sm:text-4xl">Start a meeting</h1>
           <p className="mt-3 max-w-md text-pretty leading-6 text-muted-foreground">
-            Invite Claude to your Google Meet to capture decisions, action items and diagrams on a shared whiteboard.
+            Invite Claude to your Google Meet, or let it listen through this device with no bot in the call. It captures
+            decisions, action items and diagrams on a shared whiteboard.
           </p>
           <LaunchControls />
         </section>
@@ -63,7 +64,10 @@ function LaunchControls() {
       const room = await createRoom(
         mode === 'meet'
           ? { source: 'recall', meetingUrl: meetingUrl ?? undefined, title: 'Team meeting' }
-          : {
+          : mode === 'device'
+            ? // a Meet link is optional here: kept for "Open the call"
+              { source: 'device', meetingUrl: meetingUrl ?? undefined, title: 'Team meeting' }
+            : {
               source: 'mock',
               title: 'Mobile checkout launch',
               speed: mode === 'fast' ? 3 : 1,
@@ -118,6 +122,16 @@ function LaunchControls() {
           )}
         </Field>
         <div className="-ml-2 flex flex-wrap items-center gap-1">
+          <Button
+            type="button"
+            variant="ghost"
+            disabled={!!busy}
+            title="No bot joins: the board captures your microphone and the meeting tab's sound"
+            onClick={() => void start('device')}
+          >
+            {busy === 'device' ? <Loader2 className="animate-spin" /> : <Mic data-icon="inline-start" />} Start without a bot
+          </Button>
+          <span className="h-4 border-l" />
           <Button type="button" variant="ghost" disabled={!!busy} onClick={() => void start('demo')}>
             {busy === 'demo' ? <Loader2 className="animate-spin" /> : <Play data-icon="inline-start" />} Replay a demo
           </Button>

@@ -15,6 +15,11 @@ export interface MeetingSource {
   resume?(): Promise<void>
   /** Post a message in the meeting chat (the board link, and answers to spoken questions). */
   postChat(text: string): Promise<void>
+  /**
+   * The meeting is ending: stop taking speech now. Leaving (stop) comes later,
+   * after Claude's last pass; a source that needs no warning leaves this out.
+   */
+  stopListening?(): void
   /** Leave the call. Only a bot this source started (or resumed) is told to leave. */
   stop(): Promise<void>
   /** The provider's id for the bot, saved on the room so a restart can find it. */

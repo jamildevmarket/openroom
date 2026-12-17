@@ -22,7 +22,8 @@ Everything links back to the words it came from. Hover a note and its sentence l
 
 ```
 Google Meet
-   │  a Recall.ai bot joins the call and streams each line it hears
+   │  a Recall.ai bot joins the call and streams each line it hears,
+   │  or (no bot) a browser streams this device's audio → Deepgram
    ▼
 apps/agent: one Mastra server, one room per meeting
    │
@@ -54,7 +55,8 @@ Each meeting is a room. The room store keeps the transcript, the notes and the b
 | `apps/agent/src/room/persist.ts` | Meetings on disk (`rooms/<id>.json`, `canvas/<id>.json`) |
 | `apps/agent/src/loops` | The highlighter, the board agent, the teammate, the notes writer, and the prompts they share |
 | `apps/agent/src/mastra` | The Mastra server: agents, board tools, HTTP routes, boot and shutdown |
-| `apps/agent/src/meeting` | Meeting sources: `recall` (real calls), `vexa` (real calls, self-hosted option), `mock` (replays a script) |
+| `apps/agent/src/meeting` | Meeting sources: `recall` (real calls), `vexa` (real calls, self-hosted option), `device` (no bot: a browser's audio, transcribed by Deepgram), `mock` (replays a script) |
+| `apps/web/src/lib/capture.ts` | Captures the microphone and the meeting tab's sound in the browser, for `device` meetings |
 | `apps/agent/src/canvas` | The shared whiteboard: the tldraw sync server, Claude as a sync client, room → shapes |
 | `apps/agent/scripts` | Demo scripts, the recorded agent run for each (`*.agent.json`), and the `eval` and `replay-room` tools |
 | `apps/web/src/components/room` | The room page: transcript panel, Notes tab, Claude tab, header |
@@ -103,6 +105,7 @@ Every setting is listed, with a comment, in [`apps/agent/.env.example`](apps/age
 | `OPENROOM_MEETING_BOT` | `recall` or `vexa`. Empty = whichever one is set up |
 | `OPENROOM_SHUTDOWN_BOTS` | What a deploy does to bots in a call: `leave` (default, the meeting ends) or `stay` |
 | `RECALL_API_KEY`, `RECALL_REGION` | Recall.ai, and the region your account lives in (default `us-west-2`) |
+| `DEEPGRAM_API_KEY`, `DEEPGRAM_API_URL` | Deepgram, for meetings without a bot (**Start without a bot**). `DEEPGRAM_API_URL=wss://api.eu.deepgram.com` keeps the audio in the EU |
 | `RECALL_WEBHOOK_URL` | Where Recall posts transcript lines, if not `PUBLIC_BOARD_URL`. Needed when the domain is behind Cloudflare's bot protection, which blocks Recall (HTTP 403) |
 | `OPENROOM_TRANSCRIPT_LANGUAGE` | Deepgram language: `multi` (default, languages mixed) or one language such as `ar`, `en`, `tr` |
 | `VEXA_API_URL`, `VEXA_API_KEY`, `VEXA_LANGUAGE` | Vexa, and an optional language code |
@@ -129,6 +132,15 @@ Set `RECALL_API_KEY` (and `RECALL_REGION` if your account isn't in `us-west-2`).
 Paste a Meet link on the home page and click **Join call**. The bot asks to join as "openroom". Admit it, and it posts the board link in the chat. Recall sends each line to `PUBLIC_BOARD_URL/hooks/recall/<room>`, so that URL must be public: use a tunnel locally, or deploy.
 
 [Vexa](https://github.com/Vexa-ai/vexa) also works (`VEXA_API_URL`, `VEXA_API_KEY`). It's cheaper but slower, and it can't post in the chat: share the board link by hand.
+
+## Without a bot
+
+Set `DEEPGRAM_API_KEY` on the agent. On the home page, click **Start without a bot** (a Meet link is optional). Nothing joins the call: on the board, click **Start capturing**.
+
+- **Meeting tab + mic** (desktop Chrome or Edge): pick the meeting's tab in the share window and turn on **Also share tab audio**. Your microphone and the meeting are sent as two channels, so your lines carry your name and everyone else is told apart by Deepgram as Speaker 1, 2…. Without headphones the microphone hears the meeting too: those copies are dropped.
+- **In the room**: the microphone only, for people around one laptop, told apart as Speaker 1, 2….
+
+The audio goes to the agent over the whiteboard socket (`/sync/audio/<room>`), and the agent streams it to Deepgram Nova-3 (`OPENROOM_TRANSCRIPT_LANGUAGE`). One device captures at a time; another can take over. If the capturing tab closes, the meeting keeps going and says nobody is capturing. There is no bot to post in the chat: share the board link yourself, and tell people the meeting is being transcribed.
 
 ## Deploy on Railway
 
@@ -166,7 +178,7 @@ The agent serves these. The browser reaches them as `/api/rooms/…` on the web 
 | --- | --- |
 | `GET /health` | Liveness (Mastra's own, no token) |
 | `GET /ready` | Sync socket bound, data folder writable, API key set. 503 with the failing check otherwise |
-| `POST /rooms` | Start a meeting: `{ source: "recall" \| "vexa" \| "mock", meetingUrl?, title?, script?, speed?, agent?: "live" \| "scripted" }` → `{ id, url }` |
+| `POST /rooms` | Start a meeting: `{ source: "recall" \| "vexa" \| "device" \| "mock", meetingUrl?, title?, script?, speed?, agent?: "live" \| "scripted" }` → `{ id, url }` |
 | `GET /rooms` | Every meeting, newest first |
 | `GET /rooms/:id` | The room: transcript, notes, board, Claude tab, summary |
 | `DELETE /rooms/:id` | Delete an ended meeting, its board and its images |

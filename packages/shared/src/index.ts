@@ -239,7 +239,8 @@ export type TeammateState = z.infer<typeof TeammateState>
 export const AgentStatus = z.enum(['joining', 'listening', 'thinking', 'drawing', 'ended'])
 export type AgentStatus = z.infer<typeof AgentStatus>
 
-export const MeetingSourceKind = z.enum(['mock', 'vexa', 'recall'])
+/** mock: a replay · recall, vexa: a bot joins the call · device: a browser captures the audio, no bot */
+export const MeetingSourceKind = z.enum(['mock', 'vexa', 'recall', 'device'])
 export type MeetingSourceKind = z.infer<typeof MeetingSourceKind>
 
 export const Room = z.object({
@@ -338,7 +339,7 @@ const MeetUrl = z
 
 export const CreateRoomBody = z
   .object({
-    /** Google Meet URL. Required for a real call, ignored for the mock source. */
+    /** Google Meet URL. Required for a bot, optional for device capture, ignored for the mock source. */
     meetingUrl: MeetUrl.optional(),
     source: MeetingSourceKind.default('mock'),
     title: z.string().trim().max(LIMITS.title).default('Untitled meeting'),
@@ -353,7 +354,7 @@ export const CreateRoomBody = z
     /** mock only: force the scripted agent even when an API key is set */
     agent: z.enum(['live', 'scripted']).optional(),
   })
-  .refine(b => b.source === 'mock' || b.meetingUrl, {
+  .refine(b => b.source === 'mock' || b.source === 'device' || b.meetingUrl, {
     message: 'A Google Meet link is required',
     path: ['meetingUrl'],
   })

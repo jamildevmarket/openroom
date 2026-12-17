@@ -12,6 +12,7 @@ import { z } from 'zod'
 import { readCookie, SESSION_COOKIE, verifySession } from '@openroom/shared'
 import { authRequired, env } from '../env.ts'
 import { log } from '../log.ts'
+import { attachAudio } from '../meeting/device.ts'
 import type { Persist } from '../room/persist.ts'
 import { rooms } from '../room/store.ts'
 import { ClaudeOnCanvas, schema } from './claude.ts'
@@ -19,7 +20,8 @@ import { ClaudeOnCanvas, schema } from './claude.ts'
 /**
  * The shared whiteboard: one tldraw sync room per meeting, served over
  * WebSocket at ws://<host>:4112/connect/<roomId> (browsers reach it through the
- * web app's /sync path). Every browser joins it with useSync, and so does
+ * web app's /sync path). The same server takes a capturing browser's audio at
+ * /audio/<roomId> (meeting/device.ts). Every browser joins it with useSync, and so does
  * Claude (in-process), so everyone edits one canvas.
  *
  * Each document is saved to disk as it changes (room/persist.ts) and loaded
@@ -79,6 +81,9 @@ async function handleConnection(ws: WebSocket, req: IncomingMessage) {
     if (!ok) return reject(ws, TLSyncErrorCloseEventReason.NOT_AUTHENTICATED)
   }
   const url = new URL(req.url ?? '/', 'http://localhost')
+  // a browser capturing a meeting's audio (meeting/device.ts)
+  const audioRoom = url.pathname.match(/^\/audio\/([\w-]+)$/)?.[1]
+  if (audioRoom) return attachAudio(ws, req, audioRoom)
   const roomId = url.pathname.match(/^\/connect\/([\w-]+)$/)?.[1]
   const sessionId = url.searchParams.get('sessionId')
   // a saved meeting's board opens on first visit

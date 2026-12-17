@@ -131,6 +131,7 @@ function MeetingRow({ meeting: m, onDelete }: { meeting: RoomSummary; onDelete: 
               </Badge>
             )}
             {m.source === 'mock' && <Badge variant="outline">Demo</Badge>}
+            {m.source === 'device' && <Badge variant="outline">No bot</Badge>}
           </div>
           <p className="mt-1 truncate text-sm text-muted-foreground" title={m.topics.join(' · ')}>
             {counts.join(' · ')}

@@ -13,7 +13,7 @@ import { env } from './env.ts'
  * ids, counts, timings and short error reasons.
  */
 
-export type Loop = 'highlighter' | 'board agent' | 'teammate' | 'notes writer' | 'room' | 'recall' | 'vexa' | 'mock' | 'canvas' | 'server'
+export type Loop = 'highlighter' | 'board agent' | 'teammate' | 'notes writer' | 'room' | 'recall' | 'vexa' | 'device' | 'mock' | 'canvas' | 'server'
 
 /** A short id that ties together the lines of one model run. */
 export const runId = () => randomUUID().slice(0, 8)
