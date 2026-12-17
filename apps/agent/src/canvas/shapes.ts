@@ -17,7 +17,7 @@ import type {
 } from '@tldraw/tlschema'
 import { createBindingId } from '@tldraw/tlschema'
 import type { IndexKey, JsonObject } from '@tldraw/utils'
-import { NOTE_COLOR, ownerDue, type Note } from '@openroom/shared'
+import { NOTE_COLOR, noteSegmentIds, ownerDue, type Note } from '@openroom/shared'
 import { claudeMeta } from './ownership.ts'
 import { STICKY, type ItemPlan } from './plan.ts'
 
@@ -234,7 +234,7 @@ export function specFor(item: Exclude<ItemPlan, { kind: 'arrow' }>): ShapeSpec {
       const { lines, fontSizeAdjustment } = fitSticky(stickyLines(item.note, item.speaker))
       return {
         type: 'note',
-        meta: claudeMeta({ ref: item.note.id, segmentIds: [item.note.segmentId], noteId: item.note.id, desc }),
+        meta: claudeMeta({ ref: item.note.id, segmentIds: noteSegmentIds(item.note), noteId: item.note.id, desc }),
         props: {
           color: NOTE_COLOR[item.note.kind].tldraw,
           labelColor: 'black',

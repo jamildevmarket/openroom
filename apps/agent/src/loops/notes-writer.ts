@@ -1,5 +1,5 @@
 import type { Mastra } from '@mastra/core'
-import { ownerDue, type Room, type SummaryContent, type SummaryItem } from '@openroom/shared'
+import { noteSegmentIds, ownerDue, type Room, type SummaryContent, type SummaryItem } from '@openroom/shared'
 import { env } from '../env.ts'
 import { errorText, log, runId, usageFields } from '../log.ts'
 import { NotesWriterOutput } from '../mastra/agents/notes-writer.ts'
@@ -72,7 +72,7 @@ function prompt(room: Room) {
     const extra = [n.value, ownerDue(n.owner, n.due)].filter(Boolean).join(' · ')
     const where = n.answer?.segmentId ? ` [${n.answer.segmentId}]` : ''
     const answered = n.kind === 'question' && n.answer ? ` (answered${where}: ${n.answer.text})` : ''
-    return `- ${n.kind} [${n.segmentId}]: ${noteText(n)}${extra ? ` · ${extra}` : ''}${answered}`
+    return `- ${n.kind} [${noteSegmentIds(n).join(', ')}]: ${noteText(n)}${extra ? ` · ${extra}` : ''}${answered}`
   })
   const agenda = room.board.topics.map(t => `- ${t.title}: ${t.gist}`)
   return [

@@ -172,6 +172,54 @@ describe('a meeting', () => {
     await m.controller.end()
   })
 
+  it('a half-said idea is noted right away, then revised when the next sentences finish it', async () => {
+    const m = await meeting({
+      highlighter: call => {
+        if (call.prompt.includes('Judge this segment: s1')) {
+          return { results: [{ segmentId: 's1', addressed: false, notes: [{ kind: 'idea', text: 'Something about retries', quote: 'retries' }] }] }
+        }
+        const id = /\[(\w+)\] from s1/.exec(call.prompt)?.[1]
+        return {
+          results: [{ segmentId: 's2', addressed: false, notes: [] }],
+          revisions: id
+            ? [
+                {
+                  noteId: id,
+                  kind: 'decision',
+                  text: 'Retry payments 3 times',
+                  quote: 'we should look at retries',
+                  more: [
+                    { segmentId: 's2', quote: 'we retry it three times' },
+                    { segmentId: 's9', quote: 'a line nobody said' },
+                  ],
+                },
+              ]
+            : [],
+        }
+      },
+    })
+    m.source.say(seg('s1', 'Anna', 'So I think we should look at retries, like when', 1000))
+    await tick()
+    const [note] = m.room.notes
+    expect(note).toMatchObject({ kind: 'idea', text: 'Something about retries' })
+    m.source.say(seg('s2', 'Anna', 'a payment fails we retry it three times and then stop.', 2000))
+    await tick()
+    // the same sticky, now saying the whole idea; the prompt offered it by id
+    expect(m.of('highlighter')[1].prompt).toContain(`[${note.id}] from s1`)
+    expect(m.room.notes).toEqual([
+      expect.objectContaining({
+        id: note.id,
+        kind: 'decision',
+        text: 'Retry payments 3 times',
+        quote: 'we should look at retries',
+        segmentId: 's1',
+        // underlined in the second sentence too; the made-up one is dropped
+        more: [{ segmentId: 's2', quote: 'we retry it three times' }],
+      }),
+    ])
+    await m.controller.end()
+  })
+
   it('a spoken "Claude, …" request reaches the board agent, while unaddressed lines do not', async () => {
     const m = await meeting({
       highlighter: call => ({

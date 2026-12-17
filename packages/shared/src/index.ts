@@ -61,6 +61,8 @@ export const Note = z.object({
   segmentId: z.string(),
   /** … and the exact words in it to underline */
   quote: z.string(),
+  /** the idea went on in the next sentences (the highlighter's revision): the words to underline in each */
+  more: z.array(z.object({ segmentId: z.string(), quote: z.string() })).optional(),
   /** question: set when someone answered it later (segmentId: where, absent when typed on the board) */
   answer: z.object({ text: z.string(), segmentId: z.string().optional() }).optional(),
   /** someone deleted this sticky on the board: leave it out of prompts and exports */
@@ -68,8 +70,15 @@ export const Note = z.object({
   /** someone rewrote the sticky's text on the board: use it instead of `text` */
   editedText: z.string().optional(),
   createdAt: z.number(),
+  /** the highlighter rewrote it once the next few sentences made the idea clearer */
+  revisedAt: z.number().optional(),
 })
 export type Note = z.infer<typeof Note>
+
+/** Every sentence a note was said in, with the words to underline in each: the first one, then the ones it went on into. */
+export const noteQuotes = (note: Pick<Note, 'segmentId' | 'quote' | 'more'>) => [{ segmentId: note.segmentId, quote: note.quote }, ...(note.more ?? [])]
+/** The ids of every sentence a note was said in, in order. */
+export const noteSegmentIds = (note: Pick<Note, 'segmentId' | 'quote' | 'more'>) => noteQuotes(note).map(q => q.segmentId)
 
 // ── Board (the board agent) ────────────────────────────────────────────────────
 

@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { findQuote, tooShort } from '../src/loops/highlighter.ts'
+import { continuation, findQuote, revisableNotes, tooShort } from '../src/loops/highlighter.ts'
 import { usageFields } from '../src/log.ts'
 import { failureReason } from '../src/loops/model.ts'
 import { checkSummary } from '../src/loops/notes-writer.ts'
@@ -47,6 +47,40 @@ describe('the notes writer’s output is checked before anyone sees it', () => {
 })
 
 describe('the highlighter', () => {
+  it('may revise only the live, unedited notes from the last few lines before the judged ones', () => {
+    const finals = ['s1', 's2', 's3', 's4', 's5', 's6'].map((id, i) => ({ id, speaker: 'A', text: 'x', startMs: i, final: true }))
+    const note = (id: string, segmentId: string, extra = {}) => ({ id, kind: 'idea' as const, text: id, segmentId, quote: '', createdAt: 0, ...extra })
+    const notes = [note('old', 's1'), note('ok', 's2'), note('ok2', 's5'), note('gone', 's4', { dismissed: true }), note('mine', 's3', { editedText: 'y' }), note('now', 's6')]
+    // judging s6: the 4 lines before it are s2–s5
+    expect(revisableNotes(notes, finals, 5).map(n => n.id)).toEqual(['ok', 'ok2'])
+  })
+
+  it('underlines a revised note across the later sentences it went on into, only with words really said there', () => {
+    const lines = [
+      ['s0', 'Before the idea started.'],
+      ['s1', 'So maybe we retry'],
+      ['s2', 'when the payment fails,'],
+      ['s3', 'three times and then stop.'],
+    ].map(([id, text], i) => ({ id, speaker: 'A', text, startMs: i, final: true }))
+    const note = { id: 'n', kind: 'idea' as const, text: 'Retry', segmentId: 's1', quote: 'we retry', createdAt: 0, more: [{ segmentId: 's2', quote: 'when the payment fails' }] }
+    const more = continuation(
+      note,
+      [
+        { segmentId: 's3', quote: 'Three times and then stop.' }, // repaired to the exact words
+        { segmentId: 's0', quote: 'Before the idea started' }, // before the note: not part of it
+        { segmentId: 's1', quote: 'So maybe' }, // its own sentence: that's `quote`, not `more`
+        { segmentId: 's3x', quote: 'three' }, // no such line
+        { segmentId: 's2', quote: 'something else' }, // not said there: the old words stay
+      ],
+      lines,
+    )
+    expect(more).toEqual([
+      { segmentId: 's2', quote: 'when the payment fails' },
+      { segmentId: 's3', quote: 'three times and then stop' },
+    ])
+    expect(continuation({ ...note, more: undefined }, [], lines)).toBeUndefined()
+  })
+
   it('underlines the quote as it is in the sentence, or nothing', () => {
     const text = 'Right now the app calls the  payments service directly.'
     expect(findQuote(text, 'the app calls')).toBe('the app calls')

@@ -132,6 +132,30 @@ describe('notes people changed on the board', () => {
   })
 })
 
+describe('the highlighter revising a note', () => {
+  it('rewrites it in place, broadcasts once, and leaves an unchanged note alone', () => {
+    const { store, room, events } = newRoom()
+    const n = store.addNote(room.id, { kind: 'idea', text: 'Maybe a queue', owner: 'Anna', segmentId: 's1', quote: 'a queue' })
+    const changes = { kind: 'decision' as const, text: 'Use a queue for payments', quote: 'a queue' }
+    expect(store.reviseNote(room.id, n.id, changes)).toBe(true)
+    expect(n).toMatchObject({ id: n.id, kind: 'decision', text: 'Use a queue for payments', segmentId: 's1' })
+    expect(n.owner).toBeUndefined() // the revision is the whole note
+    expect(n.revisedAt).toBeDefined()
+    expect(store.reviseNote(room.id, n.id, changes)).toBe(false)
+    expect(events.filter(e => e.type === 'note')).toHaveLength(2)
+  })
+
+  it('never touches a sticky someone rewrote or deleted', () => {
+    const { store, room } = newRoom()
+    const edited = store.addNote(room.id, { kind: 'idea', text: 'Queue', segmentId: 's1', quote: '' })
+    store.editNote(room.id, edited.id, 'Our queue')
+    const deleted = store.addNote(room.id, { kind: 'idea', text: 'Cache', segmentId: 's1', quote: '' })
+    store.dismissNote(room.id, deleted.id)
+    for (const n of [edited, deleted]) expect(store.reviseNote(room.id, n.id, { kind: 'decision', text: 'Other', quote: '' })).toBe(false)
+    expect([edited.text, deleted.text]).toEqual(['Queue', 'Cache'])
+  })
+})
+
 describe('saved meetings', () => {
   it('lists every meeting, but reads a finished one from disk only when it is opened', async () => {
     const dir = mkdtempSync(join(tmpdir(), 'openroom-store-'))

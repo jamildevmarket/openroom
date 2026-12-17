@@ -182,6 +182,26 @@ export class RoomStore {
     return full
   }
 
+  /**
+   * The highlighter rewrote a note once later sentences made the idea clearer.
+   * A sticky someone deleted or rewrote by hand is theirs: it's left alone.
+   * Returns whether the note changed.
+   */
+  reviseNote(roomId: string, noteId: string, changes: Pick<Note, 'kind' | 'text' | 'owner' | 'due' | 'value' | 'quote' | 'more'>) {
+    const note = this.get(roomId)?.notes.find(n => n.id === noteId)
+    if (!note || note.dismissed || note.editedText !== undefined) return false
+    const keys = ['kind', 'text', 'owner', 'due', 'value', 'quote', 'more'] as const
+    if (keys.every(k => JSON.stringify(note[k]) === JSON.stringify(changes[k]))) return false
+    const fields = note as Record<string, unknown>
+    for (const k of keys) {
+      if (changes[k] === undefined) delete fields[k] // owner, due, value, more: the revision dropped it
+      else fields[k] = changes[k]
+    }
+    note.revisedAt = Date.now()
+    this.emit(roomId, { type: 'note', note })
+    return true
+  }
+
   /** Someone deleted this sticky on the board: keep it out of prompts, counts and exports. */
   dismissNote(roomId: string, noteId: string) {
     const note = this.get(roomId)?.notes.find(n => n.id === noteId)

@@ -1,4 +1,4 @@
-import { ownerDue, type Note, type Room, type SummaryAction } from '@openroom/shared'
+import { noteSegmentIds, ownerDue, type Note, type Room, type SummaryAction } from '@openroom/shared'
 import { ArrowUpRight, CircleCheck, CircleHelp, ListTodo, Loader2 } from 'lucide-react'
 import { Empty, EmptyDescription, EmptyHeader, EmptyTitle } from '@/components/ui/empty'
 import { clock, meetingDay, noteText, readySummary } from '@/lib/format'
@@ -32,7 +32,7 @@ export function MeetingNotes({ room, notes }: { room: Room; notes: Note[] }) {
 
   /** Show an item where it came from: its stickies on the board, else the line in the transcript. */
   const revealSource = (segmentIds: string[], kind: Note['kind']) => () => {
-    const from = notes.filter(n => segmentIds.includes(n.segmentId))
+    const from = notes.filter(n => noteSegmentIds(n).some(id => segmentIds.includes(id)))
     const stickies = from.some(n => n.kind === kind) ? from.filter(n => n.kind === kind) : from
     if (stickies.length) revealOnBoard({ refs: stickies.map(n => n.id) })
     else if (segmentIds[0]) revealSegment(segmentIds[0], { open: true })
