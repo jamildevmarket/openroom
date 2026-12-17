@@ -13,13 +13,12 @@ import { liveNotes } from '@/lib/format'
 import { useName } from '@/lib/name'
 import { useRoom } from '@/lib/use-room'
 import { cn } from '@/lib/utils'
-import { BoardSummary } from './board-summary'
 import { CaptureBar } from './capture-bar'
 import { FocusProvider, useFocus, type BoardApi } from './focus'
 import { MeetingNotes } from './meeting-notes'
 import { NameDialog } from './name-dialog'
 import { RoomHeader } from './room-header'
-import { TranscriptPanel } from './transcript-panel'
+import { type PanelTab, TranscriptPanel } from './transcript-panel'
 import type { BoardState } from './whiteboard/whiteboard'
 
 // tldraw needs the browser
@@ -75,6 +74,7 @@ const narrow = () => window.matchMedia('(max-width: 1023px)').matches
 function Workspace({ room, online }: { room: Room; online: boolean }) {
   const [panelOpen, setPanelOpen] = useState(() => !narrow())
   const [artifact, setArtifact] = useState<Artifact>('board')
+  const [panelTab, setPanelTab] = useState<PanelTab>('transcript')
   const [board, setBoard] = useState<BoardState>('loading')
   const [renaming, setRenaming] = useState(false)
   const name = useName()
@@ -85,12 +85,9 @@ function Workspace({ room, online }: { room: Room; online: boolean }) {
   const askable = room.status !== 'ended'
   const notes = liveNotes(room.notes)
 
-  function ask() {
-    setPanelOpen(true)
-    requestAnimationFrame(() => document.getElementById('meeting-ask')?.focus())
-  }
-
   function showTranscript(open: boolean) {
+    // a line can only be scrolled to while the Transcript tab is showing
+    setPanelTab('transcript')
     if (open && !panelOpen) {
       opener.current = document.activeElement instanceof HTMLElement ? document.activeElement : null
       setPanelOpen(true)
@@ -112,55 +109,56 @@ function Workspace({ room, online }: { room: Room; online: boolean }) {
       }}
       showTranscript={showTranscript}
     >
-      <div className="flex h-dvh flex-col overflow-hidden">
+      <Tabs
+        value={artifact}
+        onValueChange={v => setArtifact(v === 'notes' ? 'notes' : 'board')}
+        className="h-dvh gap-0 overflow-hidden"
+      >
         <RoomHeader
           room={room}
           reconnecting={!online || board === 'offline'}
           panelOpen={panelOpen}
           togglePanel={() => (panelOpen ? closePanel() : setPanelOpen(true))}
           rename={() => setRenaming(true)}
+          views={
+            <TabsList aria-label="Meeting views" className="shrink-0">
+              <TabsTrigger value="board" aria-label="Board">
+                <PanelsTopLeft />
+                <span className="max-md:hidden">Board</span>
+              </TabsTrigger>
+              <TabsTrigger value="notes" aria-label="Notes">
+                <FileText />
+                <span className="max-md:hidden">Notes</span>
+              </TabsTrigger>
+            </TabsList>
+          }
+          // no bot in the call: this device captures the audio
+          capture={
+            room.source === 'device' && room.status !== 'ended' ? (
+              <CaptureBar roomId={room.id} name={name ?? ''} />
+            ) : null
+          }
         />
-        {/* no bot in the call: this device captures the audio */}
-        {room.source === 'device' && room.status !== 'ended' && <CaptureBar roomId={room.id} name={name ?? ''} />}
         <div className="relative flex min-h-0 flex-1">
-          <Tabs
-            value={artifact}
-            onValueChange={v => setArtifact(v === 'notes' ? 'notes' : 'board')}
-            className="min-w-0 flex-1 gap-0"
-          >
-            <div className="flex h-14 shrink-0 items-center gap-3 border-b px-3 sm:px-5">
-              <TabsList aria-label="Meeting views">
-                <TabsTrigger value="board">
-                  <PanelsTopLeft />
-                  Board
-                </TabsTrigger>
-                <TabsTrigger value="notes">
-                  <FileText />
-                  Notes
-                </TabsTrigger>
-              </TabsList>
-              <BoardSummary topics={room.board.topics} current={room.board.currentTopicId} notes={notes} />
-            </div>
-            <div className="relative isolate min-h-0 flex-1">
-              <TabsContent
-                value="board"
-                forceMount
-                className="absolute inset-0 flex data-[state=inactive]:invisible data-[state=inactive]:flex data-[state=inactive]:opacity-0"
-              >
-                <Whiteboard
-                  roomId={room.id}
-                  ended={room.status === 'ended'}
-                  askable={askable}
-                  name={name ?? ''}
-                  onAsk={ask}
-                  onState={setBoard}
-                />
-              </TabsContent>
-              <TabsContent value="notes" className="absolute inset-0 overflow-y-auto bg-background">
-                <MeetingNotes room={room} notes={notes} />
-              </TabsContent>
-            </div>
-          </Tabs>
+          <div className="relative isolate min-w-0 flex-1">
+            <TabsContent
+              value="board"
+              forceMount
+              className="absolute inset-0 flex data-[state=inactive]:invisible data-[state=inactive]:flex data-[state=inactive]:opacity-0"
+            >
+              <Whiteboard
+                roomId={room.id}
+                ended={room.status === 'ended'}
+                askable={askable}
+                name={name ?? ''}
+                working={room.status === 'thinking' ? 'Thinking' : room.status === 'drawing' ? 'Drawing' : null}
+                onState={setBoard}
+              />
+            </TabsContent>
+            <TabsContent value="notes" className="absolute inset-0 overflow-y-auto bg-background">
+              <MeetingNotes room={room} notes={notes} />
+            </TabsContent>
+          </div>
           {/* biome-ignore lint/a11y/noStaticElementInteractions: catches Escape from the controls inside, to close the panel on narrow screens */}
           <div
             id="conversation"
@@ -175,21 +173,17 @@ function Workspace({ room, online }: { room: Room; online: boolean }) {
             <TranscriptPanel
               room={room}
               notes={notes}
-              askable={askable}
-              name={name ?? ''}
               visible={panelOpen}
+              tab={panelTab}
+              setTab={setPanelTab}
               onClose={closePanel}
             />
           </div>
         </div>
         {/* only when the board and the transcript are side by side */}
         {panelOpen && !narrow() && artifact === 'board' && <FlyingQuotes notes={notes} />}
-      </div>
-      <NameDialog
-        open={name === null || renaming}
-        current={name ?? ''}
-        onDone={() => setRenaming(false)}
-      />
+      </Tabs>
+      <NameDialog open={name === null || renaming} current={name ?? ''} onDone={() => setRenaming(false)} />
     </FocusProvider>
   )
 }

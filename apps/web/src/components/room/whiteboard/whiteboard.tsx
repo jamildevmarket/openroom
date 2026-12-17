@@ -3,8 +3,11 @@
 import { createContext, useContext, useEffect, useEffectEvent, useMemo, useRef, useState } from 'react'
 import {
   Box,
+  CollaboratorHintOverlayUtil,
   createShapeId,
   createUserId,
+  DefaultCursor,
+  defaultOverlayUtils,
   EASINGS,
   getUserPreferences,
   setUserPreferences,
@@ -14,6 +17,7 @@ import {
   useValue,
   type Editor,
   type TLAssetStore,
+  type TLCursorProps,
   type TLComponents,
   type TLRecord,
   type TLShapeId,
@@ -30,6 +34,7 @@ import { AGENT_URL, askClaude, signInAgain } from '@/lib/use-room'
 import { cn } from '@/lib/utils'
 import { useFocus, type BoardTarget } from '../focus'
 import { BoardChrome } from './chrome'
+import { BoardGlow } from './glow'
 import { ClaudeMarker } from './marker'
 
 /**
@@ -95,11 +100,12 @@ type WhiteboardProps = {
   askable: boolean
   /** your name, on your cursor */
   name: string
-  onAsk: () => void
+  /** what Claude is doing right now ("Thinking", "Drawing"), or null */
+  working: string | null
   onState: (state: BoardState) => void
 }
 
-export default function Whiteboard({ roomId, ended, askable, name, onAsk, onState }: WhiteboardProps) {
+export default function Whiteboard({ roomId, ended, askable, name, working, onState }: WhiteboardProps) {
   const [editor, setEditor] = useState<Editor | null>(null)
   const marker = useRef(new ClaudeMarker()).current
   const focus = useFocus()
@@ -172,6 +178,7 @@ export default function Whiteboard({ roomId, ended, askable, name, onAsk, onStat
               acceptedImageMimeTypes={IMAGE_TYPES}
               acceptedVideoMimeTypes={NO_VIDEO}
               components={components}
+              overlayUtils={OVERLAYS}
               onMount={ed => {
                 setupEditor(ed)
                 setEditor(ed)
@@ -182,8 +189,15 @@ export default function Whiteboard({ roomId, ended, askable, name, onAsk, onStat
             />
           </div>
         )}
+        <BoardGlow active={!!working} />
         {editor && store.status === 'synced-remote' && (
-          <BoardChrome editor={editor} ended={ended} empty={empty} onAsk={askable ? onAsk : undefined} />
+          <BoardChrome
+            editor={editor}
+            ended={ended}
+            empty={empty}
+            working={working}
+            ask={askable ? { roomId, name } : undefined}
+          />
         )}
       </main>
     </WhiteboardContext.Provider>
@@ -372,7 +386,28 @@ export function fitAll(editor: Editor, animate = true) {
 
 // ── in front of the canvas ──────────────────────────────────────────────────
 
+/** Claude's presence color (apps/agent/src/canvas/presence.ts) */
+const CLAUDE_COLOR = '#d97757'
+
+/**
+ * Claude has no cursor on the board: the glowing edge and the orbit in the
+ * toolbar show it's working. Its presence still carries its camera, for
+ * "Follow Claude".
+ */
+function Cursor(props: TLCursorProps) {
+  return props.userId === CLAUDE ? null : <DefaultCursor {...props} />
+}
+
+/** nor the arrow at the edge pointing to its cursor when it's off screen */
+class HintsWithoutClaude extends CollaboratorHintOverlayUtil {
+  override getOverlays() {
+    return super.getOverlays().filter(o => o.props.color !== CLAUDE_COLOR)
+  }
+}
+const OVERLAYS = defaultOverlayUtils.map(u => (u === CollaboratorHintOverlayUtil ? HintsWithoutClaude : u))
+
 const components: TLComponents = {
+  CollaboratorCursor: Cursor,
   InFrontOfTheCanvas: () => (
     <>
       <SourceRing />

@@ -169,3 +169,76 @@
   .speaker[data-tone="3"] { --speaker-bg: #dbeaff; --speaker-ink: #25528d; }
   .speaker[data-tone="4"] { --speaker-bg: #ffe9ba; --speaker-ink: #815108; }
 }
+
+/* the board's Ask Claude composer: a quick pop up from the toolbar */
+@keyframes ask-pop {
+  from { opacity: 0; transform: translateY(10px) scale(0.97); }
+  to { opacity: 1; transform: none; }
+}
+.ask-pop { animation: ask-pop 180ms cubic-bezier(.2,.8,.2,1) both; transform-origin: 50% 100%; }
+@media (prefers-reduced-motion: reduce) {
+  .ask-pop { animation: none; }
+}
+
+/* Claude at work: soft lights drifting around the board's edge (whiteboard/glow.tsx) */
+@property --glow-a {
+  syntax: "<angle>";
+  inherits: false;
+  initial-value: 0deg;
+}
+@property --glow-b {
+  syntax: "<angle>";
+  inherits: false;
+  initial-value: 180deg;
+}
+@keyframes glow-a { to { --glow-a: 360deg; } }
+@keyframes glow-b { to { --glow-b: -180deg; } }
+@keyframes glow-breathe {
+  0%, 100% { opacity: 0.7; }
+  50% { opacity: 1; }
+}
+.board-glow {
+  opacity: 0;
+  visibility: hidden;
+  /* stay drawn through the fade-out, then stop drawing at all */
+  transition: opacity 700ms ease, visibility 0s linear 700ms;
+}
+.board-glow.is-on { opacity: 1; visibility: visible; transition: opacity 700ms ease; }
+/* hidden: the lights stand still (their keyframes only turn the gradient, never show it) */
+.board-glow:not(.is-on) .board-glow-band { animation-play-state: paused; }
+/* the pulse sits on the layers, not the wrapper, so it never overrides the wrapper's fade */
+.board-glow.is-on .board-glow-light { animation: glow-breathe 3.2s ease-in-out infinite; }
+/* a band along the edge, blurred into light by its wrapper: no hard line anywhere */
+.board-glow-light {
+  position: absolute;
+  inset: 0;
+  filter: blur(18px);
+}
+.board-glow-band {
+  position: absolute;
+  inset: -16px;
+  padding: 32px;
+  -webkit-mask: linear-gradient(#000 0 0) content-box, linear-gradient(#000 0 0);
+  -webkit-mask-composite: xor;
+  mask: linear-gradient(#000 0 0) content-box exclude, linear-gradient(#000 0 0);
+}
+/* two layers of separate lights, turning opposite ways at different speeds */
+.board-glow-light.a .board-glow-band {
+  background: conic-gradient(
+    from var(--glow-a),
+    transparent 0deg, #ff8a5b 40deg, #f0567c 80deg, transparent 130deg,
+    transparent 180deg, #ffb86b 220deg, #e86a3a 260deg, transparent 310deg
+  );
+  animation: glow-a 7s linear infinite;
+}
+.board-glow-light.b .board-glow-band {
+  background: conic-gradient(
+    from var(--glow-b),
+    transparent 0deg, #b46cf2 50deg, #5b8cff 95deg, transparent 150deg,
+    transparent 200deg, #f06aa8 245deg, transparent 300deg
+  );
+  animation: glow-b 11s linear infinite;
+}
+@media (prefers-reduced-motion: reduce) {
+  .board-glow-light, .board-glow-band { animation: none !important; }
+}

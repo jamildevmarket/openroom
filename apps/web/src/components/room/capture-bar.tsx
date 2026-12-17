@@ -1,12 +1,15 @@
 'use client'
 
 import { useEffect, useRef, useState } from 'react'
-import { Loader2, Mic, MonitorSpeaker, Square, TriangleAlert, Users } from 'lucide-react'
+import { Info, Loader2, Mic, MonitorSpeaker, Square, TriangleAlert, Users, type LucideIcon } from 'lucide-react'
 import { Button } from '@/components/ui/button'
+import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip'
+import { cn } from '@/lib/utils'
+import { Hint } from './hint'
 import { canCaptureTab, MeetingCapture, type CaptureLayout, type CaptureState } from '@/lib/capture'
 
 /**
- * A meeting without a bot: this strip under the header captures the audio on
+ * A meeting without a bot: these header controls capture the audio on
  * this device (lib/capture.ts). Anyone on the board can start it; one device
  * captures at a time, and another can take over.
  */
@@ -42,70 +45,99 @@ export function CaptureBar({ roomId, name }: { roomId: string; name: string }) {
     setState(null)
   }
 
+  const hint = (
+    <>
+      No bot in this call. Claude listens through this device.
+      {tabOk && layout === 'split' && (
+        <span className="mt-1 block">
+          Pick the meeting’s tab in the next window and turn on “Also share tab audio”. Headphones keep your speakers
+          out of the microphone.
+        </span>
+      )}
+      <span className="mt-1 block">Tell everyone in the meeting that it’s being transcribed.</span>
+    </>
+  )
+
   return (
-    <section
-      aria-label="Capture audio"
-      className="flex min-h-12 shrink-0 flex-wrap items-center gap-x-3 gap-y-2 border-b bg-paper px-3 py-2 text-sm sm:px-5"
-    >
+    <section aria-label="Capture audio" className="flex shrink-0 items-center gap-1.5">
       {running ? (
         <Running state={state} layout={layout} capture={capture.current} onStop={stop} />
       ) : (
         <>
           {state?.kind === 'stopped' && state.reason !== 'Stopped.' ? (
-            <span role="alert" className="flex min-w-0 items-center gap-1.5">
-              <TriangleAlert className="size-4 shrink-0 text-claude" />
-              <span className="min-w-0">{state.reason}</span>
-            </span>
+            <Hint icon={TriangleAlert} label={state.reason} role="alert" iconClassName="text-claude" />
           ) : (
-            <span className="flex min-w-0 items-center gap-1.5 text-muted-foreground">
-              <Mic className="size-4 shrink-0" />
-              No bot in this call. Claude listens through this device.
-            </span>
+            <Hint icon={Info} label="How capturing works">
+              {hint}
+            </Hint>
           )}
-          <div className="ml-auto flex flex-wrap items-center gap-2">
-            {tabOk && (
-              <fieldset aria-label="What to capture" className="flex items-center gap-1">
-                <Button
-                  type="button"
-                  size="sm"
-                  variant={layout === 'split' ? 'secondary' : 'ghost'}
-                  aria-pressed={layout === 'split'}
-                  title="Your microphone, and the sound of the meeting’s tab (Google Meet, Zoom or Teams in the browser)"
-                  onClick={() => setLayout('split')}
-                >
-                  <MonitorSpeaker /> Meeting tab + mic
-                </Button>
-                <Button
-                  type="button"
-                  size="sm"
-                  variant={layout === 'mic' ? 'secondary' : 'ghost'}
-                  aria-pressed={layout === 'mic'}
-                  title="The microphone only: everyone is in the room with this device"
-                  onClick={() => setLayout('mic')}
-                >
-                  <Users /> In the room
-                </Button>
-              </fieldset>
-            )}
-            {state?.kind === 'stopped' && state.busyBy ? (
-              <Button size="sm" onClick={() => start(true)}>
-                Take over
-              </Button>
-            ) : (
-              <Button size="sm" onClick={() => start()}>
-                <Mic /> Start capturing
-              </Button>
-            )}
-          </div>
-          <p className="w-full text-xs text-muted-foreground">
-            {tabOk && layout === 'split'
-              ? 'Pick the meeting’s tab in the next window and turn on “Also share tab audio”. Headphones keep your speakers out of the microphone. '
-              : ''}
-            Tell everyone in the meeting that it’s being transcribed.
-          </p>
+          {tabOk && (
+            <fieldset aria-label="What to capture" className="flex items-center rounded-lg bg-muted p-0.5">
+              <LayoutButton
+                active={layout === 'split'}
+                icon={MonitorSpeaker}
+                label="Meeting tab + mic"
+                detail="Your microphone, and the sound of the meeting’s tab (Google Meet, Zoom or Teams in the browser)"
+                onClick={() => setLayout('split')}
+              />
+              <LayoutButton
+                active={layout === 'mic'}
+                icon={Users}
+                label="In the room"
+                detail="The microphone only: everyone is in the room with this device"
+                onClick={() => setLayout('mic')}
+              />
+            </fieldset>
+          )}
+          {state?.kind === 'stopped' && state.busyBy ? (
+            <Button size="sm" onClick={() => start(true)}>
+              Take over
+            </Button>
+          ) : (
+            <Button size="sm" onClick={() => start()} aria-label="Start capturing">
+              <Mic /> <span className="max-lg:hidden">Start capturing</span>
+            </Button>
+          )}
         </>
       )}
     </section>
+  )
+}
+
+function LayoutButton({
+  active,
+  icon: Icon,
+  label,
+  detail,
+  onClick,
+}: {
+  active: boolean
+  icon: LucideIcon
+  label: string
+  detail: string
+  onClick: () => void
+}) {
+  return (
+    <Tooltip>
+      <TooltipTrigger asChild>
+        <button
+          type="button"
+          aria-pressed={active}
+          aria-label={label}
+          onClick={onClick}
+          className={cn(
+            'inline-flex size-7 items-center justify-center rounded-md text-muted-foreground outline-none hover:text-foreground focus-visible:ring-[3px] focus-visible:ring-ring/50 [&_svg]:size-4',
+            active && 'bg-background text-foreground shadow-sm',
+          )}
+        >
+          <Icon />
+        </button>
+      </TooltipTrigger>
+      <TooltipContent side="bottom" className="block max-w-xs">
+        <span className="font-medium">{label}</span>
+        <span className="mt-0.5 block opacity-80">{detail}</span>
+      </TooltipContent>
+    </Tooltip>
   )
 }
 
@@ -124,12 +156,14 @@ function Running({
   const label = state.kind === 'starting' ? 'Starting…' : state.kind === 'connecting' ? 'Connecting…' : 'Capturing'
   return (
     <>
-      <span role="status" className="flex items-center gap-1.5 font-medium">
+      <span role="status" title={label} className="flex items-center gap-1.5 text-sm font-medium">
         {live ? <span className="size-2 rounded-full bg-live" /> : <Loader2 className="size-4 animate-spin" />}
-        {label}
+        <span className="max-xl:sr-only">{label}</span>
       </span>
-      <Meters capture={capture} labels={layout === 'split' && canCaptureTab() ? ['You', 'Meeting'] : ['Microphone']} />
-      <Button size="sm" variant="outline" className="ml-auto" onClick={onStop}>
+      <span className="max-md:hidden">
+        <Meters capture={capture} labels={layout === 'split' && canCaptureTab() ? ['You', 'Meeting'] : ['Mic']} />
+      </span>
+      <Button size="sm" variant="outline" onClick={onStop}>
         <Square /> Stop
       </Button>
     </>
@@ -156,7 +190,7 @@ function Meters({ capture, labels }: { capture: MeetingCapture | null; labels: s
       {labels.map((label, i) => (
         <span key={label} className="flex items-center gap-1.5">
           {label}
-          <span className="relative h-1.5 w-14 overflow-hidden rounded-full bg-muted">
+          <span className="relative h-1.5 w-10 overflow-hidden rounded-full bg-muted">
             <span
               ref={el => {
                 bars.current[i] = el

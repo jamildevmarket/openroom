@@ -1,7 +1,6 @@
 'use client'
 
-import { useState } from 'react'
-import Link from 'next/link'
+import { type ReactNode, useState } from 'react'
 import {
   Check,
   ChevronDown,
@@ -20,7 +19,6 @@ import {
 } from 'lucide-react'
 import type { Room } from '@openroom/shared'
 import { signOut } from '@/app/login/actions'
-import { Logo } from '@/components/brand'
 import { People } from '@/components/people'
 import {
   AlertDialog,
@@ -32,7 +30,6 @@ import {
   AlertDialogHeader,
   AlertDialogTitle,
 } from '@/components/ui/alert-dialog'
-import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
 import {
   DropdownMenu,
@@ -46,6 +43,7 @@ import {
 import { clock, meetingNow, toMarkdown } from '@/lib/format'
 import { endMeeting } from '@/lib/use-room'
 import { cn } from '@/lib/utils'
+import { Hint } from './hint'
 
 const STATUS: Record<Room['status'], { label: string; icon: LucideIcon }> = {
   joining: { label: 'Joining the call', icon: Loader2 },
@@ -62,9 +60,13 @@ type HeaderProps = {
   panelOpen: boolean
   togglePanel: () => void
   rename: () => void
+  /** the Board / Notes switch */
+  views: ReactNode
+  /** capture controls, when this device captures the audio (no bot in the call) */
+  capture?: ReactNode
 }
 
-export function RoomHeader({ room, reconnecting, panelOpen, togglePanel, rename }: HeaderProps) {
+export function RoomHeader({ room, reconnecting, panelOpen, togglePanel, rename, views, capture }: HeaderProps) {
   const [copied, setCopied] = useState<'link' | 'md' | 'error' | null>(null)
   async function copy(what: 'link' | 'md') {
     try {
@@ -77,24 +79,19 @@ export function RoomHeader({ room, reconnecting, panelOpen, togglePanel, rename 
   }
 
   return (
-    <header className="flex h-16 min-w-0 items-center gap-2 border-b bg-background px-3 sm:gap-4 sm:px-5">
-      <Link href="/" className="flex items-center gap-2 rounded-lg" aria-label="openroom home">
-        <Logo />
-        <span className="hidden text-lg font-bold tracking-tighter xl:inline">openroom</span>
-      </Link>
-      <span className="hidden h-6 border-l sm:block" />
+    <header className="flex h-14 min-w-0 shrink-0 items-center gap-2 border-b bg-background px-2 sm:gap-3 sm:px-4">
       <MeetingMenu room={room} copyNotes={() => void copy('md')} rename={rename} />
       <MeetingStatus room={room} />
-      {reconnecting && (
-        <Badge variant="outline" role="status" className="shrink-0 text-muted-foreground">
-          <Loader2 className="animate-spin" />
-          <span className="max-sm:sr-only">Reconnecting…</span>
-        </Badge>
-      )}
-      <div className="ml-auto hidden shrink-0 sm:block">
-        <People names={room.participants} />
+      {reconnecting && <Hint icon={Loader2} label="Reconnecting…" role="status" iconClassName="animate-spin" />}
+      <span className="h-6 border-l" />
+      {views}
+      <div className="ml-auto flex shrink-0 items-center gap-2 sm:gap-3">
+        {capture}
+        <div className="hidden lg:block">
+          <People names={room.participants} />
+        </div>
       </div>
-      <Button className="h-9 max-sm:ml-auto" onClick={() => void copy('link')} aria-label="Copy board link">
+      <Button className="h-9" onClick={() => void copy('link')} aria-label="Copy board link">
         {copied === 'link' ? <Check /> : <Link2 />}
         <span className="hidden sm:inline" aria-live="polite">
           {copied === 'link'
@@ -111,8 +108,8 @@ export function RoomHeader({ room, reconnecting, panelOpen, togglePanel, rename 
         size="icon-lg"
         aria-expanded={panelOpen}
         aria-controls="conversation"
-        aria-label="Toggle transcript"
-        title="Toggle transcript"
+        aria-label="Toggle side panel"
+        title="Transcript, agenda and outcomes"
         onClick={togglePanel}
       >
         <PanelRight />
@@ -127,30 +124,25 @@ function MeetingStatus({ room }: { room: Room }) {
   const busy = room.status === 'thinking' || room.status === 'drawing'
   // a notice ("Claude is having trouble…", "Waiting to be let in") wins over the plain status
   const trouble = !!room.notice && !joining && !ended
-  const { label, icon } = room.source === 'device' && joining ? { label: 'Waiting for audio', icon: Loader2 } : STATUS[room.status]
+  const { label, icon } =
+    room.source === 'device' && joining ? { label: 'Waiting for audio', icon: Loader2 } : STATUS[room.status]
   const Icon = trouble ? TriangleAlert : icon
   const message = room.notice || label
   return (
-    <div className="flex min-w-0 shrink items-center gap-3 text-sm text-muted-foreground">
+    <div className="flex shrink-0 items-center gap-1 text-sm text-muted-foreground">
       {!joining && (
-        <span className="tabular flex items-center gap-1.5 font-mono text-xs">
+        <span className="tabular flex items-center gap-1.5 px-1 font-mono text-xs">
           {!ended && <span className="size-2 rounded-full bg-live" />}
           {clock(meetingNow(room.segments))}
         </span>
       )}
-      <span
+      <Hint
+        icon={Icon}
+        label={message}
         role="status"
-        title={message}
-        className={cn(
-          'flex min-w-0 items-center gap-1.5',
-          busy && !trouble && 'text-claude',
-          ended && 'text-success',
-          trouble && 'text-foreground',
-        )}
-      >
-        <Icon className={cn('size-4 shrink-0', Icon === Loader2 && 'animate-spin', trouble && 'text-claude')} />
-        <span className="max-w-40 truncate max-md:sr-only xl:max-w-72">{message}</span>
-      </span>
+        className={cn(busy && !trouble && 'text-claude', ended && 'text-success', trouble && 'text-claude')}
+        iconClassName={cn(Icon === Loader2 && 'animate-spin')}
+      />
     </div>
   )
 }
@@ -177,10 +169,11 @@ function MeetingMenu({ room, copyNotes, rename }: { room: Room; copyNotes: () =>
         <DropdownMenuContent align="start" className="w-60">
           <DropdownMenuGroup>
             <DropdownMenuLabel>Notes</DropdownMenuLabel>
-            <div className="px-2 pb-2 text-sm text-muted-foreground md:hidden">
-              {room.notice || STATUS[room.status].label}
-              <p className="wrap-anywhere">{room.participants.join(', ')}</p>
-            </div>
+            {room.participants.length > 0 && (
+              <p className="wrap-anywhere px-2 pb-2 text-sm text-muted-foreground lg:hidden">
+                {room.participants.join(', ')}
+              </p>
+            )}
             <DropdownMenuItem onSelect={copyNotes}>
               <Copy /> Copy as Markdown
             </DropdownMenuItem>
