@@ -11,6 +11,7 @@ import {
   type RoomEvent,
   type RoomSummary,
   type TranscriptSegment,
+  visibleSummary,
 } from '@openroom/shared'
 import { boardOps, type BoardOpName, type OpResult } from './board-ops.ts'
 import { layoutDiagram } from './layout.ts'
@@ -38,6 +39,7 @@ const NEXT: Record<AgentStatus, readonly AgentStatus[]> = {
 /** A meeting's line in the list on the home page. */
 function listEntry(r: Room): RoomSummary {
   const notes = r.notes.filter(n => !n.dismissed)
+  const summary = visibleSummary(r.summary).summary
   return {
     id: r.id,
     title: r.title,
@@ -49,8 +51,8 @@ function listEntry(r: Room): RoomSummary {
     topics: r.board.topics.map(t => t.title),
     notes: notes.length,
     // the summary, once written, has the deduped counts
-    decisions: r.summary?.status === 'ready' ? r.summary.decisions.length : notes.filter(n => n.kind === 'decision').length,
-    actions: r.summary?.status === 'ready' ? r.summary.actions.length : notes.filter(n => n.kind === 'action').length,
+    decisions: summary ? summary.decisions.length : notes.filter(n => n.kind === 'decision').length,
+    actions: summary ? summary.actions.length : notes.filter(n => n.kind === 'action').length,
   }
 }
 
@@ -60,8 +62,8 @@ function tidy(room: Room) {
   room.board.topics.forEach((t, i) => {
     t.id ||= `topic-${i + 1}`
   })
-  // a summary that was still being written when the server stopped never will be
-  if (room.summary?.status === 'writing') room.summary = undefined
+  // a summary that was still being written when the server stopped never will be: a rewrite keeps the one it replaced
+  if (room.summary?.status === 'writing') room.summary = room.summary.previous
   return room
 }
 
@@ -184,7 +186,7 @@ export class RoomStore {
 
   /**
    * The highlighter rewrote a note once later sentences made the idea clearer.
-   * A sticky someone deleted or rewrote by hand is theirs: it's left alone.
+   * A note someone deleted or rewrote by hand (on an older board) is left alone.
    * Returns whether the note changed.
    */
   reviseNote(roomId: string, noteId: string, changes: Pick<Note, 'kind' | 'text' | 'owner' | 'due' | 'value' | 'quote' | 'more'>) {
@@ -202,31 +204,6 @@ export class RoomStore {
     return true
   }
 
-  /** Someone deleted this sticky on the board: keep it out of prompts, counts and exports. */
-  dismissNote(roomId: string, noteId: string) {
-    const note = this.get(roomId)?.notes.find(n => n.id === noteId)
-    if (!note || note.dismissed) return
-    note.dismissed = true
-    this.emit(roomId, { type: 'note', note })
-  }
-
-  /** Someone undid deleting this sticky: it's back in prompts, counts and exports. */
-  restoreNote(roomId: string, noteId: string) {
-    const note = this.get(roomId)?.notes.find(n => n.id === noteId)
-    if (!note?.dismissed) return
-    note.dismissed = undefined
-    this.emit(roomId, { type: 'note', note })
-  }
-
-  /** Someone rewrote the sticky's text on the board: that's the note's text from now on. */
-  editNote(roomId: string, noteId: string, text: string) {
-    const note = this.get(roomId)?.notes.find(n => n.id === noteId)
-    const clean = text.trim()
-    if (!note || !clean || (note.editedText ?? note.text) === clean) return
-    note.editedText = clean === note.text ? undefined : clean
-    this.emit(roomId, { type: 'note', note })
-  }
-
   /**
    * Run one board op (a tool call from the board agent),
    * re-run the diagram layout if needed, broadcast, and log the activity.
@@ -241,7 +218,7 @@ export class RoomStore {
     const result = apply(room, input, this.nowMs(room))
     if (!result) return { ok: true, changed: false, text: 'Nothing changed: the board already shows that' }
 
-    if (result.target === 'diagram') room.board.diagram = layoutDiagram(room.board.diagram)
+    if (result.target === 'diagram') room.board.diagrams = room.board.diagrams.map(layoutDiagram)
     if (result.notes) for (const note of result.notes) this.emit(roomId, { type: 'note', note })
     else this.emit(roomId, { type: 'board', board: room.board })
 

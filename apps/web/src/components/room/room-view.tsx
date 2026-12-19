@@ -1,9 +1,9 @@
 'use client'
 
-import { useEffect, useRef, useState } from 'react'
+import { useRef, useState } from 'react'
 import dynamic from 'next/dynamic'
 import Link from 'next/link'
-import type { Note, Room } from '@openroom/shared'
+import type { Room } from '@openroom/shared'
 import { FileText, PanelsTopLeft } from 'lucide-react'
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs'
 import { Empty, EmptyDescription, EmptyHeader, EmptyTitle } from '@/components/ui/empty'
@@ -14,7 +14,7 @@ import { useName } from '@/lib/name'
 import { useRoom } from '@/lib/use-room'
 import { cn } from '@/lib/utils'
 import { CaptureBar } from './capture-bar'
-import { FocusProvider, useFocus, type BoardApi } from './focus'
+import { FocusProvider } from './focus'
 import { MeetingNotes } from './meeting-notes'
 import { NameDialog } from './name-dialog'
 import { RoomHeader } from './room-header'
@@ -180,91 +180,9 @@ function Workspace({ room, online }: { room: Room; online: boolean }) {
             />
           </div>
         </div>
-        {/* only when the board and the transcript are side by side */}
-        {panelOpen && !narrow() && artifact === 'board' && <FlyingQuotes notes={notes} />}
       </Tabs>
       <NameDialog open={name === null || renaming} current={name ?? ''} onDone={() => setRenaming(false)} />
     </FocusProvider>
   )
 }
 
-/**
- * When a new note lands, its quote lifts off the transcript and flies to its
- * sticky on the whiteboard (tracking the sticky while the camera moves).
- * Notes already there when the page loaded don't fly.
- */
-function FlyingQuotes({ notes }: { notes: Note[] }) {
-  const seen = useRef<Set<string> | null>(null)
-  const { boardApi } = useFocus()
-
-  useEffect(() => {
-    if (seen.current === null) {
-      seen.current = new Set(notes.map(n => n.id))
-      return
-    }
-    const known = seen.current
-    const fresh = notes.filter(n => !known.has(n.id))
-    for (const n of fresh) known.add(n.id)
-    if (!fresh.length || matchMedia('(prefers-reduced-motion: reduce)').matches) return
-    requestAnimationFrame(() => {
-      for (const [i, n] of fresh.entries()) setTimeout(() => fly(n, boardApi.current), i * 160)
-    })
-  }, [notes, boardApi])
-
-  return null
-}
-
-function fly(note: Note, board: BoardApi | null, tries = 0) {
-  const from = document.querySelector(`[data-quote-note="${note.id}"]`)
-  if (!from || !board) return
-  const a = from.getBoundingClientRect()
-  if (!a.width) return
-  // the sticky arrives over the sync socket a moment after the note: wait for it
-  if (!board.rectOf(note.id)) {
-    if (tries < 40) setTimeout(() => fly(note, board, tries + 1), 25)
-    return
-  }
-
-  const ghost = document.createElement('div')
-  ghost.textContent = note.quote
-  Object.assign(ghost.style, {
-    position: 'fixed',
-    left: '0px',
-    top: '0px',
-    maxWidth: '360px',
-    zIndex: '50',
-    pointerEvents: 'none',
-    padding: '4px 10px',
-    borderRadius: '8px',
-    border: '1px solid var(--border)',
-    background: 'var(--background)',
-    boxShadow: '0 4px 16px -4px oklch(0 0 0 / 0.12)',
-    color: 'var(--foreground)',
-    font: '500 14px/1.4 var(--font-sans)',
-    textDecoration: 'underline 1.5px var(--claude)',
-    textUnderlineOffset: '4px',
-    whiteSpace: 'nowrap',
-    overflow: 'hidden',
-    textOverflow: 'ellipsis',
-    willChange: 'transform, opacity',
-  } satisfies Partial<CSSStyleDeclaration>)
-  document.body.appendChild(ghost)
-
-  const DURATION = 950
-  const start = performance.now()
-  const ease = (t: number) => (t < 0.5 ? 4 * t * t * t : 1 - (-2 * t + 2) ** 3 / 2)
-  const step = (now: number) => {
-    const t = Math.min(1, (now - start) / DURATION)
-    // the sticky moves while the camera follows: aim at where it is right now
-    const b = board.rectOf(note.id)
-    const to = b ? { x: b.left + 14, y: b.top + 14 } : { x: a.left, y: a.top }
-    const e = ease(t)
-    const x = a.left + (to.x - a.left) * e
-    const y = a.top - 4 + (to.y - a.top + 4) * e - Math.sin(Math.PI * e) * 40
-    ghost.style.transform = `translate(${x}px, ${y}px) scale(${1 - 0.1 * e})`
-    ghost.style.opacity = String(t < 0.12 ? t / 0.12 : t > 0.85 ? (1 - t) / 0.15 : 1)
-    if (t < 1) requestAnimationFrame(step)
-    else ghost.remove()
-  }
-  requestAnimationFrame(step)
-}

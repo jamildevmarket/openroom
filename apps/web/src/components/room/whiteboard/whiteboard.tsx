@@ -4,7 +4,6 @@ import { createContext, useContext, useEffect, useEffectEvent, useMemo, useRef, 
 import {
   Box,
   CollaboratorHintOverlayUtil,
-  createShapeId,
   createUserId,
   DefaultCursor,
   defaultOverlayUtils,
@@ -26,7 +25,7 @@ import {
 import { TLRemoteSyncError, TLSyncErrorCloseEventReason, useSync } from '@tldraw/sync'
 import 'tldraw/tldraw.css'
 import { ArrowUp, Loader2, Quote, RotateCw, Sparkles } from 'lucide-react'
-import { LIMITS, NOTE_COLOR, noteShapeKey } from '@openroom/shared'
+import { LIMITS, NOTE_COLOR } from '@openroom/shared'
 import { Button } from '@/components/ui/button'
 import { Empty, EmptyDescription, EmptyHeader, EmptyTitle } from '@/components/ui/empty'
 import { Input } from '@/components/ui/input'
@@ -41,23 +40,21 @@ import { ClaudeMarker } from './marker'
  * The shared whiteboard: one tldraw sync room per meeting, served by the agent
  * (apps/agent/src/canvas). Everyone in the meeting edits the same canvas live,
  * and Claude is just another collaborator on it: its own cursor and name, its
- * own selection, a "thinking…" bubble. It draws the notes, clusters, diagram,
- * options and timeline as ordinary shapes that anyone can drag, edit or delete.
+ * own selection, a "thinking…" bubble. It draws the agenda, a few small
+ * diagrams, comparisons and the timeline as ordinary shapes that anyone can
+ * drag, edit or delete (the notes are in the Notes view).
  * Around the canvas sits the shadcn chrome (chrome.tsx).
  *
  * In this browser:
  *   - the camera follows Claude (tldraw's own "follow user") unless you're
  *     looking around, typing or drawing
- *   - hovering a sticky lights up its words in the transcript (and back)
+ *   - hovering something Claude drew lights up its words in the transcript
  *   - select anything and ask Claude about it, or jump to where it was said
  */
 
 export const CLAUDE = createUserId('claude')
 /** The whiteboard socket, on this same origin (next.config.ts forwards /sync to the agent). */
 const syncUrl = () => `${location.protocol === 'https:' ? 'wss' : 'ws'}://${location.host}/sync`
-
-/** The sticky Claude drew for a note (the agent's plan names it the same way). */
-export const noteShapeId = (noteId: string) => createShapeId(noteShapeKey(noteId))
 
 /** How the whiteboard socket is doing, for the header's "Reconnecting…" badge. */
 export type BoardState = 'loading' | 'online' | 'offline' | 'error'
@@ -137,13 +134,6 @@ export default function Whiteboard({ roomId, ended, askable, name, working, onSt
         editor.stopFollowingUser()
         cameraTo(editor, bounds)
         marker.point(bounds)
-      },
-      rectOf: noteId => {
-        const b = editor.getShapePageBounds(noteShapeId(noteId))
-        if (!b) return null
-        const tl = editor.pageToScreen(b.point)
-        const z = editor.getZoomLevel()
-        return new DOMRect(tl.x, tl.y, b.w * z, b.h * z)
       },
     }
     return () => {
@@ -297,7 +287,7 @@ function setupEditor(editor: Editor) {
         ...light,
         background: '#f8f7f4',
         text: '#1f1e1c',
-        // the sticky colours Claude uses, painted as paper (NOTE_COLOR in @openroom/shared)
+        // sticky colours painted as paper (NOTE_COLOR in @openroom/shared)
         ...Object.fromEntries(Object.values(NOTE_COLOR).map(c => [c.tldraw, note(c.tldraw, c.paper)])),
         blue: { ...light.blue, solid: '#3a3834', semi: '#f1efea', frameHeadingStroke: '#3a3834', frameText: '#1f1e1c' },
       } as TLTheme['colors']['light'],
@@ -324,7 +314,7 @@ function linkToTranscript(editor: Editor, focus: ReturnType<typeof useFocus>) {
         hovered = h
         const meta = h ? editor.getShape(h)?.meta : undefined
         const segs = Array.isArray(meta?.segmentIds) ? (meta.segmentIds as string[]) : null
-        focus.setFocus(segs ? { segmentIds: segs, noteId: (meta?.noteId as string) || undefined } : null)
+        focus.setFocus(segs ? { segmentIds: segs } : null)
       }
       const s = editor.getOnlySelectedShapeId()
       if (s !== selected) {
@@ -344,7 +334,7 @@ function boundsOf(editor: Editor, ids: TLShapeId[]) {
   return boxes.length ? Box.Common(boxes) : null
 }
 
-/** Shape ids for refs (note ids, node ids, cluster ids…) or a whole region. */
+/** Shape ids for refs (topic ids, diagram or node ids…) or a whole region. */
 function idsFor(editor: Editor, t: BoardTarget): TLShapeId[] {
   // Claude's shapes: `byClaude`, or `or` on boards saved before the rename
   const shapes = editor.getCurrentPageShapes().filter(s => s.meta.byClaude || s.meta.or)
@@ -410,7 +400,6 @@ const components: TLComponents = {
   CollaboratorCursor: Cursor,
   InFrontOfTheCanvas: () => (
     <>
-      <SourceRing />
       <RevealRing />
       <SelectionTools />
     </>
@@ -464,32 +453,6 @@ function RevealRing() {
     <div className="pointer-events-none absolute inset-0 z-[300] overflow-hidden">
       <div ref={ring} className="absolute top-0 left-0 rounded-xl border-2 border-claude opacity-0" />
     </div>
-  )
-}
-
-/** Hovering words in the transcript outlines their sticky. */
-function SourceRing() {
-  const editor = useEditor()
-  const { focus } = useFocus()
-  const id = focus?.noteId ? noteShapeId(focus.noteId) : null
-  const rect = useValue(
-    'source ring',
-    () => {
-      if (!id) return null
-      const b = editor.getShapePageBounds(id)
-      if (!b) return null
-      const p = editor.pageToViewport(b.point)
-      const z = editor.getZoomLevel()
-      return { x: p.x, y: p.y, w: b.w * z, h: b.h * z }
-    },
-    [editor, id],
-  )
-  if (!rect) return null
-  return (
-    <div
-      className="pointer-events-none absolute z-[290] rounded-lg border-2 border-dashed border-claude"
-      style={{ left: rect.x - 6, top: rect.y - 6, width: rect.w + 12, height: rect.h + 12 }}
-    />
   )
 }
 

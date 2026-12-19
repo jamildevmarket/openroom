@@ -18,12 +18,7 @@ import type { TLShape, TLShapeId } from '@tldraw/tlschema'
 /** how long an echo of Claude's own write can take to come back from the sync server */
 const ECHO_MS = 3000
 
-type Written = { parentId: string; x: number; y: number; text: string | null; at: number }
-
-/** The shape's text, comparable as a string (null for shapes without text). */
-export function textOf(shape: TLShape): string | null {
-  return 'richText' in shape.props ? JSON.stringify(shape.props.richText) : null
-}
+type Written = { parentId: string; x: number; y: number; at: number }
 
 export class EchoFilter {
   private history = new Map<TLShapeId, Written[]>()
@@ -32,19 +27,13 @@ export class EchoFilter {
   remember(shape: TLShape) {
     const now = Date.now()
     const recent = this.recent(shape.id, now)
-    recent.push({ parentId: shape.parentId, x: shape.x, y: shape.y, text: textOf(shape), at: now })
+    recent.push({ parentId: shape.parentId, x: shape.x, y: shape.y, at: now })
     this.history.set(shape.id, recent)
   }
 
   /** A person moved this shape (or dropped it into another frame). */
   movedByPerson(shape: TLShape) {
     return !this.matches(shape.id, w => w.parentId === shape.parentId && Math.abs(w.x - shape.x) < 0.5 && Math.abs(w.y - shape.y) < 0.5)
-  }
-
-  /** A person changed this shape's text. */
-  textByPerson(shape: TLShape) {
-    const text = textOf(shape)
-    return text !== null && !this.matches(shape.id, w => w.text === text)
   }
 
   clear() {

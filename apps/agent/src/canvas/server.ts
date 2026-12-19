@@ -178,8 +178,11 @@ export function openCanvas(roomId: string) {
     }, 0)
   }
   canvas.off = rooms.subscribe(roomId, event => {
-    if (event.type === 'status') claude.setStatus(event.status)
-    else if (event.type === 'note' || event.type === 'board') redraw()
+    if (event.type === 'status') {
+      claude.setStatus(event.status)
+      // the agenda stops marking a topic as "now" once the meeting has ended
+      if (event.status === 'ended') redraw()
+    } else if (event.type === 'board') redraw()
   })
   redraw()
   // an old meeting without a saved board: Claude draws it once, then leaves

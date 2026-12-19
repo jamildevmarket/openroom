@@ -1,27 +1,23 @@
 import { DIAGRAM_NODE, type Diagram, type DiagramEdge, type DiagramNode } from '@openroom/shared'
 
 /**
- * Models are bad at coordinates, so Claude only says *what* is in the diagram
+ * Models are bad at coordinates, so Claude only says *what* is in a diagram
  * and how it connects. This decides *where* it goes, the way you'd draw it on
- * a whiteboard: steps flow left to right, and a long flow wraps into the next
- * row like text. Nodes keep their ids, so the board animates them to their new
- * spots when something is added in the middle.
+ * a whiteboard: steps flow left to right in ranks (the board mirrors it for
+ * right-to-left languages), and the boxes inside a rank are ordered by where
+ * their parents are, so arrows cross as little as possible. Nodes keep their
+ * ids, so the board animates them to their new spots when something is added
+ * in the middle.
  *
- * Meeting diagrams are small (a handful to ~15 nodes), so a simple ranked
- * layout reads better than a general graph layout that keeps growing sideways.
- * Arrows aren't routed here: tldraw's elbow arrows route themselves between
- * the boxes they're bound to.
+ * A diagram holds at most 8 boxes (DIAGRAM_LIMITS), so one row of ranks is
+ * always enough: no wrapping, and no arrow ever jumps back across the drawing.
  */
 
 const NODE_W = DIAGRAM_NODE.w
 const NODE_H = DIAGRAM_NODE.h
 const GAP_X = 128 // between ranks, room for an arrow label
 const GAP_Y = 40 // between nodes stacked in one rank
-const ROW_GAP = 96 // between wrapped rows
 const PAD = 12
-const MAX_PER_ROW = 4
-
-type Point = { x: number; y: number }
 
 export function layoutDiagram(diagram: Diagram): Diagram {
   const nodes = diagram.nodes
@@ -33,44 +29,56 @@ export function layoutDiagram(diagram: Diagram): Diagram {
     .filter(edge => ids.has(edge.from) && ids.has(edge.to) && edge.from !== edge.to)
     .map(({ id, from, to, label }): DiagramEdge => ({ id, from, to, ...(label !== undefined ? { label } : {}) }))
   const rank = rankNodes(nodes, edges)
-
-  // ranks → rows of at most MAX_PER_ROW ranks, balanced (7 ranks → 4 + 3)
   const rankCount = Math.max(...rank.values()) + 1
-  const rows = Math.ceil(rankCount / MAX_PER_ROW)
-  const perRow = Math.ceil(rankCount / rows)
 
   const byRank: DiagramNode[][] = Array.from({ length: rankCount }, () => [])
   for (const node of nodes) byRank[rank.get(node.id)!].push(node)
+  orderRanks(byRank, edges)
 
-  // row heights: the tallest stack in the row
-  const rowHeight = Array.from({ length: rows }, (_, r) => {
-    const tallest = Math.max(...byRank.slice(r * perRow, r * perRow + perRow).map(stack => stack.length))
-    return tallest * NODE_H + (tallest - 1) * GAP_Y
-  })
-  const rowTop = rowHeight.map((_, r) => PAD + rowHeight.slice(0, r).reduce((a, h) => a + h + ROW_GAP, 0))
-
-  const pos = new Map<string, Point>()
+  const tallest = Math.max(...byRank.map(stack => stack.length))
+  const height = PAD * 2 + tallest * NODE_H + (tallest - 1) * GAP_Y
+  const pos = new Map<string, { x: number; y: number }>()
   byRank.forEach((stack, k) => {
-    const row = Math.floor(k / perRow)
-    const col = k % perRow
     const stackH = stack.length * NODE_H + (stack.length - 1) * GAP_Y
-    const top = rowTop[row] + (rowHeight[row] - stackH) / 2
+    const top = PAD + (height - PAD * 2 - stackH) / 2
     stack.forEach((node, i) => {
-      pos.set(node.id, { x: PAD + col * (NODE_W + GAP_X), y: top + i * (NODE_H + GAP_Y) })
+      pos.set(node.id, { x: PAD + k * (NODE_W + GAP_X), y: top + i * (NODE_H + GAP_Y) })
     })
   })
-
-  const columns = Math.min(perRow, rankCount)
-  const width = PAD * 2 + columns * NODE_W + (columns - 1) * GAP_X
-  const height = rowTop[rows - 1] + rowHeight[rows - 1] + PAD
 
   return {
     ...diagram,
     nodes: nodes.map(node => ({ ...node, ...pos.get(node.id) })),
     edges,
-    width,
+    width: PAD * 2 + rankCount * NODE_W + (rankCount - 1) * GAP_X,
     height,
   }
+}
+
+/**
+ * The barycenter heuristic: rank by rank, sort the boxes by the average
+ * position of the boxes they're connected to in the rank before (then a pass
+ * back using the rank after), so arrows mostly run straight instead of
+ * crossing. Ties keep the model's order, so a stable diagram stays put.
+ */
+function orderRanks(byRank: DiagramNode[][], edges: DiagramEdge[]) {
+  const sortBy = (stack: DiagramNode[], neighbours: (id: string) => string[], ref: DiagramNode[]) => {
+    const at = new Map(ref.map((node, i) => [node.id, i]))
+    const weight = new Map(
+      stack.map((node, i) => {
+        const near = neighbours(node.id)
+          .map(id => at.get(id))
+          .filter((i): i is number => i !== undefined)
+        return [node.id, near.length ? near.reduce((a, b) => a + b, 0) / near.length : i]
+      }),
+    )
+    const order = new Map(stack.map((node, i) => [node.id, i]))
+    stack.sort((a, b) => weight.get(a.id)! - weight.get(b.id)! || order.get(a.id)! - order.get(b.id)!)
+  }
+  const parents = (id: string) => edges.filter(e => e.to === id).map(e => e.from)
+  const children = (id: string) => edges.filter(e => e.from === id).map(e => e.to)
+  for (let k = 1; k < byRank.length; k++) sortBy(byRank[k], parents, byRank[k - 1])
+  for (let k = byRank.length - 2; k >= 0; k--) sortBy(byRank[k], children, byRank[k + 1])
 }
 
 /** Longest path from the sources, ignoring edges that close a cycle. */

@@ -4,24 +4,22 @@ import { createContext, useCallback, useContext, useMemo, useRef, useState } fro
 import type { ActivityTarget } from '@openroom/shared'
 
 /**
- * Links the whiteboard and the transcript. Hover a sticky and the words it came
- * from light up in the transcript; hover an underlined quote and its sticky
- * lights up on the board. Click to jump to the other side.
+ * Links the whiteboard and the transcript. Hover something Claude drew (an
+ * agenda card, a diagram box) and the words it came from light up in the
+ * transcript. Click to jump to the other side.
  *
  * It also tracks "follow": while nobody is panning, zooming or typing on the
  * board, the camera glides to whatever Claude just changed. Turning follow off
  * by hand keeps it off until it's turned back on.
  */
-type Focus = { segmentIds: string[]; noteId?: string } | null
+type Focus = { segmentIds: string[] } | null
 
-/** Something on the board: note ids, diagram node ids, a cluster id… and/or a region. */
+/** Something on the board: topic ids, diagram or node ids… and/or a region. */
 export type BoardTarget = { refs?: string[]; target?: ActivityTarget }
 
 /** What the whiteboard exposes to the rest of the page (registered on mount). */
 export type BoardApi = {
   reveal: (t: BoardTarget) => void
-  /** where a sticky is on screen right now (for the flying quote) */
-  rectOf: (noteId: string) => DOMRect | null
 }
 
 type Ctx = {

@@ -1,13 +1,6 @@
-import { ownerDue, type Note, type Room, type TranscriptSegment } from '@openroom/shared'
+import { ownerDue, visibleSummary, type Note, type Room, type Topic, type TranscriptSegment } from '@openroom/shared'
 
-/** 83_000 → "1:23" */
-export function clock(ms: number) {
-  const s = Math.max(0, Math.floor(ms / 1000))
-  const h = Math.floor(s / 3600)
-  const m = Math.floor((s % 3600) / 60)
-  const sec = String(s % 60).padStart(2, '0')
-  return h ? `${h}:${String(m).padStart(2, '0')}:${sec}` : `${m}:${sec}`
-}
+export { clock } from '@openroom/shared'
 
 /** 140_000 → "2 min", 40_000 → "<1 min" */
 export function duration(ms: number) {
@@ -30,30 +23,47 @@ export const meetingNow = (segments: TranscriptSegment[]) => {
 }
 
 export const NOTE_LABEL: Record<Note['kind'], string> = {
-  idea: 'Idea',
+  idea: 'Key point',
   decision: 'Decision',
   action: 'Action',
   question: 'Question',
   number: 'Number',
 }
 
-/** Notes still on the board: a sticky someone deleted is gone from Notes, counts and the export too. */
+/** Notes still in the minutes (on older boards, someone may have deleted a note's sticky). */
 export const liveNotes = (notes: Note[]) => notes.filter(n => !n.dismissed)
 
-/** A note's text as the board shows it (someone may have rewritten the sticky). */
+/** A note's text (on older boards, someone may have rewritten its sticky). */
 export const noteText = (n: Note) => n.editedText ?? n.text
 
-/** "Ship the beta · Marcus · Friday": the same line on stickies, in Notes and in the export. */
+/** "Ship the beta · Marcus · Friday": the same line in the transcript, in Notes and in the export. */
 export const noteLine = (n: Note) => [noteText(n), ownerDue(n.owner, n.due)].filter(Boolean).join(' · ')
 
-/** The notes Claude wrote at the end of the meeting, once they're ready. */
-export const readySummary = (room: Room) =>
-  room.summary?.status === 'ready' ? room.summary : undefined
+/** The notes Claude wrote at the end of the meeting, once they're ready (during a rewrite, the ones being replaced). */
+export const readySummary = (room: Room) => visibleSummary(room.summary).summary
 
 /**
- * The whole board as Markdown: paste it into Notion, Slack or an email after
- * the call. Decisions, action items and open questions come from the notes
- * Claude wrote at the end when there are some, else from the live stickies.
+ * The live notes under the agenda topic they were said in, in meeting order.
+ * Notes said before the first topic go with it; without topics there is one
+ * group with no topic.
+ */
+export function notesByTopic(notes: Note[], topics: Topic[], segments: TranscriptSegment[]) {
+  const startOf = new Map(segments.map(s => [s.id, s.startMs]))
+  const groups: { topic?: Topic; notes: Note[] }[] = topics.length ? topics.map(topic => ({ topic, notes: [] })) : [{ notes: [] }]
+  for (const note of notes) {
+    const saidAt = startOf.get(note.segmentId) ?? 0
+    let at = 0
+    for (let k = 0; k < topics.length; k++) if (topics[k].startMs <= saidAt) at = k
+    groups[at].notes.push(note)
+  }
+  return groups
+}
+
+/**
+ * The meeting as Markdown: paste it into Notion, Slack or an email after the
+ * call. The overview, what was discussed and the outcomes come from the
+ * minutes Claude wrote at the end when there are some, else from the live
+ * notes.
  */
 export function toMarkdown(room: Room) {
   const { board } = room
@@ -62,17 +72,14 @@ export function toMarkdown(room: Room) {
   const by = (k: Note['kind']) => notes.filter(n => n.kind === k)
   const lines = [`# ${room.title}`, '']
   if (summary?.summary) lines.push('## Summary', summary.summary, '')
+  if (summary?.topics.length) {
+    lines.push('## What was discussed', '')
+    for (const topic of summary.topics) lines.push(`### ${topic.title}`, ...topic.points.map(p => `- ${p}`), '')
+  }
   if (board.topics.length) {
     lines.push('## Agenda', ...board.topics.map(t => `- **${t.title}**: ${t.gist}`), '')
   }
-  const byId = new Map(notes.map(n => [n.id, n]))
-  for (const c of board.clusters) {
-    const items = (ids: string[]) => ids.flatMap(id => (byId.has(id) ? [`  - ${noteText(byId.get(id)!)}`] : []))
-    lines.push(`## ${c.title}`, ...c.columns.flatMap(col => [`- **${col.label}**`, ...items(col.noteIds)]), '')
-  }
-  const clustered = new Set(board.clusters.flatMap(c => c.columns.flatMap(col => col.noteIds)))
-  const loose = by('idea').filter(n => !clustered.has(n.id))
-  if (loose.length) lines.push('## Ideas', ...loose.map(n => `- ${noteText(n)}`), '')
+  if (!summary?.topics.length && by('idea').length) lines.push('## Key points', ...by('idea').map(n => `- ${noteText(n)}`), '')
   if (summary) {
     const who = (a: { owner?: string; due?: string }) => ownerDue(a.owner, a.due)
     if (summary.decisions.length) lines.push('## Decisions', ...summary.decisions.map(d => `- ${d.text}`), '')
@@ -96,7 +103,7 @@ export function toMarkdown(room: Room) {
   return lines.join('\n')
 }
 
-/** Decisions, action items and questions from the live stickies (before the summary exists). */
+/** Decisions, action items and questions from the live notes (before the summary exists). */
 function liveOutcomes(by: (k: Note['kind']) => Note[]) {
   const lines: string[] = []
   if (by('decision').length) lines.push('## Decisions', ...by('decision').map(n => `- ${noteText(n)}`), '')

@@ -1,5 +1,5 @@
 import { z } from 'zod'
-import { DiagramNodeKind, type ActivityTarget, type Note, type Room } from '@openroom/shared'
+import { DIAGRAM_LIMITS, DiagramNodeKind, type ActivityTarget, type Diagram, type Note, type Room } from '@openroom/shared'
 
 /**
  * Everything the board agent can do to the board, in one place. The Mastra
@@ -42,10 +42,29 @@ function checkSegments(room: Room, op: string, ids: (string | null | undefined)[
 /** Where the newest final segment starts: when the board agent names no segment, that's the sentence it is reacting to. */
 const lastFinalStart = (room: Room, nowMs: number) => room.segments.findLast(s => s.final)?.startMs ?? nowMs
 
+/**
+ * A new agenda topic must start at least this long after the nearest one: a
+ * topic is a subject people spend minutes on, and a 30-second detour stays
+ * inside the current topic.
+ */
+export const MIN_TOPIC_MS = 90_000
+
+/** The diagram an op names. Unknown is an error that says how to start one. */
+function diagramOf(room: Room, op: string, id: string): Diagram {
+  const diagram = room.board.diagrams.find(d => d.id === id)
+  if (diagram) return diagram
+  const known = room.board.diagrams.map(d => d.id)
+  throw new Error(
+    `${op}: there is no diagram ${id}. Start it with set_diagram first${known.length ? `, or use one of: ${known.join(', ')}` : ''}.`,
+  )
+}
+
+const diagramId = z.string().describe('id of the diagram (start one with set_diagram)')
+
 export const boardOps = {
   set_topic: op({
     description:
-      'Say what the meeting is discussing now; it shows as the current agenda item, and each agenda item gets its own column of stickies. Pass the id of an existing topic to update it: refresh its gist as the discussion moves, rename it if the title was off, or mark it current again when people come back to it. A new id starts a new agenda item, so start one only when the conversation has really moved on; a near-duplicate title splits the stickies over two columns.',
+      'Say what the meeting is discussing now; it shows as the current agenda item, and the notes said from its start on are grouped under it. Pass the id of an existing topic to update it: refresh its gist as the discussion moves, rename it if the title was off, or mark it current again when people come back to it. A new id starts a new agenda item: only for a new subject people will spend several minutes on (usually 3–8 topics in 40 minutes). A detour or a quick aside stays in the current topic. A new topic within 90 seconds of another is refused.',
     input: z.object({
       id: kebab.optional().describe('e.g. "release-timeline". Reuse an id from the board\'s topics to update that topic; a new id starts a new one'),
       title: z.string().describe('2–5 words, e.g. "Payments timeouts"'),
@@ -53,7 +72,7 @@ export const boardOps = {
       startSegmentId: z
         .string()
         .optional()
-        .describe('For a new topic: the transcript segment where it started, so stickies from that sentence on land under it'),
+        .describe('For a new topic: the transcript segment where it started, so the notes from that sentence on are grouped under it'),
     }),
     apply: (room, { id, title, gist, startSegmentId }, nowMs) => {
       const board = room.board
@@ -76,12 +95,18 @@ export const boardOps = {
         return { text, target: 'topic', refs: [existing.id] }
       }
       // a topic starts where it was first said, not when the board agent got to it, so the
-      // sticky from that very sentence goes in its column (canvas/plan.ts sorts by startMs)
+      // note from that very sentence is grouped under it
       const segment = startSegmentId ? room.segments.find(s => s.id === startSegmentId && s.final) : undefined
       if (startSegmentId && !segment) {
         throw new Error(`set_topic: ${startSegmentId} is not a transcript segment. Use a segment id from the transcript, or leave startSegmentId out.`)
       }
       const startMs = segment ? segment.startMs : lastFinalStart(room, nowMs)
+      const near = topics.find(t => Math.abs(t.startMs - startMs) < MIN_TOPIC_MS)
+      if (near) {
+        throw new Error(
+          `set_topic: “${near.title}” (${near.id}) started less than 90 seconds from there. A topic is a subject people spend minutes on: update ${near.id} instead (rename it, or refresh its gist), or wait until the new subject has really taken over.`,
+        )
+      }
       let newId = id ?? `topic-${topics.length + 1}`
       for (let n = topics.length + 2; topics.some(t => t.id === newId); n++) newId = `topic-${n}`
       topics.push({ id: newId, title, gist, startMs, ...(segment ? { segmentId: segment.id } : {}) })
@@ -92,7 +117,7 @@ export const boardOps = {
   }),
 
   remove_topic: op({
-    description: 'Take a topic off the agenda when it was wrong or a duplicate; its stickies move to the topic before it.',
+    description: 'Take a topic off the agenda when it was wrong, a duplicate or only a detour; its notes go to the topic before it.',
     input: z.object({ id: z.string().describe('id of an existing topic') }),
     apply: (room, { id }) => {
       const board = room.board
@@ -100,102 +125,111 @@ export const boardOps = {
       if (!topic) throw new Error(`remove_topic: no topic ${id} on the agenda. Use an id from the board's topics.`)
       board.topics = board.topics.filter(t => t.id !== id)
       if (board.currentTopicId === id) board.currentTopicId = board.topics.at(-1)?.id
+      for (const diagram of board.diagrams) if (diagram.topicId === id) diagram.topicId = undefined
       return { text: `Took “${topic.title}” off the agenda`, target: 'topic' }
     },
   }),
 
-  group_notes: op({
+  set_diagram: op({
     description:
-      'Sort sticky notes into labelled columns inside a titled frame. Use it when someone asks to sort, rank, group or cluster stickies, or when a brainstorm has produced 5 or more ideas that clearly fall into groups. Use only note ids from the notes list, each in one column only. Reuse a cluster id to re-sort it. A note can only be in one cluster, so sorting it here takes it out of any other.',
+      'Start a diagram, or rename one. Draw one only when a picture explains something words don\'t: how a system works, a process the team will follow, who hands off to whom, a choice and where each branch leads. Never for a screen-share walkthrough ("click here, then there"), a list of tools, or setup and troubleshooting steps. Each subject gets its own small diagram (3–6 boxes, at most 8): when the talk moves to a new subject, start a new diagram instead of growing the old one. Most meetings need 0–3 diagrams.',
     input: z.object({
-      id: kebab.describe('e.g. "launch-risks"'),
-      title: z.string().describe('3–6 words, e.g. "Launch risks, easiest first"'),
-      columns: z
-        .array(z.object({ label: z.string().describe('1–3 words'), noteIds: z.array(z.string()) }))
-        .min(1)
-        .max(5),
+      id: kebab.describe('e.g. "checkout-flow"; reuse it to rename that diagram'),
+      title: z.string().describe('3–6 words, in the language people speak, e.g. "New checkout flow"'),
+      topicId: z.string().optional().describe('The agenda topic this diagram belongs to (usually the current one)'),
     }),
-    apply: (room, cluster) => {
-      // check everything before changing anything, so "Sorted…" is only ever said when it's true
-      const onBoard = new Set(room.notes.filter(note => !note.dismissed).map(note => note.id))
-      const ids = cluster.columns.flatMap(column => column.noteIds)
-      const unknown = [...new Set(ids.filter(id => !onBoard.has(id)))]
-      if (unknown.length) {
-        throw new Error(`group_notes: ${unknown.join(', ')} ${unknown.length === 1 ? 'is' : 'are'} not on the board (unknown or deleted). Use ids from the notes list.`)
+    apply: (room, { id, title, topicId }) => {
+      if (topicId && !room.board.topics.some(t => t.id === topicId)) {
+        throw new Error(`set_diagram: no topic ${topicId} on the agenda. Use an id from the board's topics, or leave topicId out.`)
       }
-      const twice = ids.filter((id, i) => ids.indexOf(id) !== i)
-      if (twice.length) throw new Error(`group_notes: ${[...new Set(twice)].join(', ')} appear in more than one column. Put each note in one column.`)
-      const placed = new Set(ids)
-      if (!placed.size) throw new Error('group_notes: every column is empty. Put at least one note id in a column.')
-      // a note lives in one cluster: take it out of the others
-      const others = room.board.clusters
-        .filter(other => other.id !== cluster.id)
-        .map(other => ({ ...other, columns: other.columns.map(col => ({ ...col, noteIds: col.noteIds.filter(id => !placed.has(id)) })) }))
-        .filter(other => other.columns.some(col => col.noteIds.length))
-      const existed = room.board.clusters.some(other => other.id === cluster.id)
-      room.board.clusters = [...others, cluster]
-      return {
-        text: `${existed ? 'Re-sorted' : 'Sorted'} ${placed.size} notes into ${cluster.columns.map(column => column.label).join(' · ')}`,
-        target: 'cluster',
-        refs: [cluster.id],
+      const diagrams = room.board.diagrams
+      const existing = diagrams.find(d => d.id === id)
+      if (existing) {
+        if (existing.title === title && (topicId === undefined || existing.topicId === topicId)) return null
+        const before = existing.title
+        existing.title = title
+        if (topicId !== undefined) existing.topicId = topicId
+        return { text: before === title ? `Moved “${title}” to another topic` : `Renamed the diagram “${before}” to “${title}”`, target: 'diagram', refs: [id] }
       }
+      const current = room.board.currentTopicId ?? room.board.topics.at(-1)?.id
+      const topic = topicId ?? current
+      diagrams.push({ id, title, ...(topic ? { topicId: topic } : {}), nodes: [], edges: [], width: 0, height: 0 })
+      return { text: `Started a diagram: “${title}”`, target: 'diagram', refs: [id] }
     },
   }),
 
-  remove_cluster: op({
-    description: 'Put the notes of a cluster back in the main notes frame, when the sorting is no longer useful.',
-    input: z.object({ id: z.string().describe('id of an existing cluster') }),
+  remove_diagram: op({
+    description: 'Remove a whole diagram that was a mistake or that the group rejected.',
+    input: z.object({ id: z.string().describe('id of an existing diagram') }),
     apply: (room, { id }) => {
-      const before = room.board.clusters.length
-      room.board.clusters = room.board.clusters.filter(cluster => cluster.id !== id)
-      return before === room.board.clusters.length ? null : { text: 'Put the sorted notes back', target: 'cluster', refs: [id] }
+      const diagram = room.board.diagrams.find(d => d.id === id)
+      if (!diagram) return null
+      room.board.diagrams = room.board.diagrams.filter(d => d.id !== id)
+      return { text: `Removed the diagram “${diagram.title}”`, target: 'diagram' }
     },
   }),
 
   upsert_node: op({
-    description:
-      'Add a node to the meeting\'s one diagram, or update one. Draw a diagram when people talk about how something works or flows: systems and how they talk, the steps of a process, who hands off to whom; most meetings need none. Positions are laid out automatically (steps flow left to right), so only say what the node is. Each box is 200×84 px, about 22 characters per line, so a label longer than the limits below spills out of its box. Ids are short kebab-case names of the thing ("payments-service"); reuse an id to edit that node.',
+    description: `Add a box to a diagram, or update one. Positions are laid out automatically (steps flow along the reading direction), so only say what the box is. A diagram holds at most ${DIAGRAM_LIMITS.nodes} boxes: merge boxes, or start a new diagram for a new subject. A label is at most ${DIAGRAM_LIMITS.label} characters. Ids are short kebab-case names of the thing ("payments-service"); reuse an id to edit that box.`,
     input: z.object({
+      diagramId,
       id: kebab,
-      label: z.string().describe('2–4 words, the words people used; must fit on one line of the box'),
+      label: z.string().describe(`2–4 words, the words people used; at most ${DIAGRAM_LIMITS.label} characters`),
       kind: DiagramNodeKind.describe(
         'step = a step in a process, service = a system/component, store = a database/queue/storage, person = a person or team, external = a third party, decision = a choice point, risk = a known problem',
       ),
-      detail: z.string().optional().describe('Optional 2–6 words under the label, e.g. "40% of timeouts"; one line'),
+      detail: z.string().optional().describe(`Optional 2–6 words under the label, e.g. "40% of timeouts"; at most ${DIAGRAM_LIMITS.detail} characters`),
       segmentIds: z
         .array(z.string())
         .describe('Transcript segment ids that support this node; empty when it came only from a typed request'),
     }),
-    apply: (room, node) => {
+    apply: (room, { diagramId: did, ...node }) => {
+      const diagram = diagramOf(room, 'upsert_node', did)
       checkSegments(room, 'upsert_node', node.segmentIds)
-      const nodes = room.board.diagram.nodes
+      const label = node.label.trim()
+      const detail = node.detail?.trim() || undefined
+      if (label.length > DIAGRAM_LIMITS.label) {
+        throw new Error(`upsert_node: the label “${label}” is ${label.length} characters; keep it to ${DIAGRAM_LIMITS.label} (2–4 words) and put the rest in detail.`)
+      }
+      if (detail && detail.length > DIAGRAM_LIMITS.detail) {
+        throw new Error(`upsert_node: the detail “${detail}” is ${detail.length} characters; keep it to ${DIAGRAM_LIMITS.detail} (2–6 words).`)
+      }
+      const next = { ...node, label, ...(detail ? { detail } : {}) }
+      const nodes = diagram.nodes
       const i = nodes.findIndex(existing => existing.id === node.id)
       if (i === -1) {
-        nodes.push(node)
-        return { text: `Added ${node.label} to the diagram`, target: 'diagram', refs: [node.id] }
+        if (nodes.length >= DIAGRAM_LIMITS.nodes) {
+          throw new Error(
+            `upsert_node: “${diagram.title}” already has ${nodes.length} boxes, the most a diagram can hold. Merge boxes (remove_node, then update one), or start a new diagram with set_diagram if this is a new subject.`,
+          )
+        }
+        nodes.push(next)
+        return { text: `Added ${label} to “${diagram.title}”`, target: 'diagram', refs: [node.id] }
       }
       const before = nodes[i]
-      nodes[i] = { ...before, ...node }
-      if (before.label !== node.label) return { text: `Renamed ${before.label} to ${node.label}`, target: 'diagram', refs: [node.id] }
-      if (before.kind !== node.kind && node.kind === 'risk') return { text: `Flagged ${node.label} as a risk`, target: 'diagram', refs: [node.id] }
-      return { text: `Updated ${node.label}`, target: 'diagram', refs: [node.id] }
+      nodes[i] = { ...before, ...next }
+      if (before.label !== label) return { text: `Renamed ${before.label} to ${label}`, target: 'diagram', refs: [node.id] }
+      if (before.kind !== node.kind && node.kind === 'risk') return { text: `Flagged ${label} as a risk`, target: 'diagram', refs: [node.id] }
+      return { text: `Updated ${label}`, target: 'diagram', refs: [node.id] }
     },
   }),
 
   connect: op({
     description:
-      'Draw an arrow between two different existing diagram nodes (add them with upsert_node first; an unknown id is an error). The same from/to pair again updates its label.',
+      'Draw an arrow between two different boxes of the same diagram (add them with upsert_node first; an unknown id is an error). The same from/to pair again updates its label. Label an arrow only when the words say something ("calls", "pays", "approves"); leave out "then" and other labels that only repeat the arrow.',
     input: z.object({
-      from: z.string().describe('id of the node the arrow starts at'),
-      to: z.string().describe('id of the node the arrow points to'),
-      label: z.string().optional().describe('1–2 words, e.g. "calls", "enqueue", "then"'),
+      diagramId,
+      from: z.string().describe('id of the box the arrow starts at'),
+      to: z.string().describe('id of the box the arrow points to'),
+      label: z.string().optional().describe('1–2 words, e.g. "calls", "enqueue"'),
     }),
-    apply: (room, { from, to, label }) => {
-      const { nodes, edges } = room.board.diagram
+    apply: (room, { diagramId: did, from, to, label }) => {
+      const diagram = diagramOf(room, 'connect', did)
+      const { nodes, edges } = diagram
       if (from === to) throw new Error(`connect: an arrow needs two different nodes, but from and to are both "${from}"`)
       const start = nodes.find(node => node.id === from)
       const end = nodes.find(node => node.id === to)
-      if (!start || !end) throw new Error(`connect: unknown node ${!start ? from : to}`)
+      if (!start || !end) throw new Error(`connect: “${diagram.title}” has no box ${!start ? from : to}. Add it with upsert_node first.`)
       const id = `${from}->${to}`
       const existing = edges.find(edge => edge.id === id)
       if (existing) {
@@ -209,10 +243,10 @@ export const boardOps = {
   }),
 
   disconnect: op({
-    description: 'Remove the arrow between two diagram nodes (e.g. when a new step goes in between).',
-    input: z.object({ from: z.string().describe('node id'), to: z.string().describe('node id') }),
-    apply: (room, { from, to }) => {
-      const diagram = room.board.diagram
+    description: 'Remove the arrow between two boxes of a diagram (e.g. when a new step goes in between).',
+    input: z.object({ diagramId, from: z.string().describe('box id'), to: z.string().describe('box id') }),
+    apply: (room, { diagramId: did, from, to }) => {
+      const diagram = diagramOf(room, 'disconnect', did)
       const before = diagram.edges.length
       diagram.edges = diagram.edges.filter(edge => edge.id !== `${from}->${to}`)
       if (before === diagram.edges.length) return null
@@ -222,25 +256,15 @@ export const boardOps = {
   }),
 
   remove_node: op({
-    description: 'Remove a diagram node (and its arrows) that was rejected or is no longer relevant.',
-    input: z.object({ id: z.string().describe('id of an existing node') }),
-    apply: (room, { id }) => {
-      const diagram = room.board.diagram
+    description: 'Remove a box (and its arrows) from a diagram, when it was rejected, is no longer relevant, or to merge it into another.',
+    input: z.object({ diagramId, id: z.string().describe('id of an existing box') }),
+    apply: (room, { diagramId: did, id }) => {
+      const diagram = diagramOf(room, 'remove_node', did)
       const node = diagram.nodes.find(existing => existing.id === id)
       if (!node) return null
       diagram.nodes = diagram.nodes.filter(existing => existing.id !== id)
       diagram.edges = diagram.edges.filter(edge => edge.from !== id && edge.to !== id)
-      return { text: `Removed ${node.label} from the diagram`, target: 'diagram' }
-    },
-  }),
-
-  set_diagram_title: op({
-    description: 'Name the diagram (3–6 words), e.g. "New checkout flow".',
-    input: z.object({ title: z.string().describe('3–6 words, in the language people speak') }),
-    apply: (room, { title }) => {
-      if (room.board.diagram.title === title) return null
-      room.board.diagram.title = title
-      return { text: `Titled the diagram “${title}”`, target: 'diagram' }
+      return { text: `Removed ${node.label} from “${diagram.title}”`, target: 'diagram', refs: [diagram.id] }
     },
   }),
 

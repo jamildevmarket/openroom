@@ -1,40 +1,42 @@
 import { describe, expect, it } from 'vitest'
-import type { Room } from '@openroom/shared'
-import { type ItemPlan, plan, shapeIdFor } from '../src/canvas/plan.ts'
-import { paragraphs, specFor } from '../src/canvas/shapes.ts'
+import type { Diagram, Room } from '@openroom/shared'
+import { edgeLabel, isRtl, type ItemPlan, plan, ROW_W, shapeIdFor } from '../src/canvas/plan.ts'
+import { specFor } from '../src/canvas/shapes.ts'
 import { layoutDiagram } from '../src/room/layout.ts'
 import { makeRoom, note } from './helpers.ts'
 
-type Sticky = Extract<ItemPlan, { kind: 'sticky' }>
-const sticky = (items: ItemPlan[], noteId: string) => items.find((i): i is Sticky => i.kind === 'sticky' && i.note.id === noteId)
-const labels = (items: ItemPlan[]) => items.filter((i): i is Extract<ItemPlan, { kind: 'label' }> => i.kind === 'label')
+type Geo = Extract<ItemPlan, { kind: 'geo' }>
+type Arrow = Extract<ItemPlan, { kind: 'arrow' }>
+const geo = (items: ItemPlan[], id: string) => items.find((i): i is Geo => i.kind === 'geo' && i.id === id)
+const arrows = (items: ItemPlan[]) => items.filter((i): i is Arrow => i.kind === 'arrow')
 
-/** A room with two topics, notes in both, a cluster, a diagram, a comparison and a timeline. */
+const diagram = (id: string, topicId: string | undefined, labels: string[], edgeLabels: (string | undefined)[] = []): Diagram =>
+  layoutDiagram({
+    id,
+    ...(topicId ? { topicId } : {}),
+    title: `${id} diagram`,
+    nodes: labels.map((label, i) => ({ id: `n${i}`, label, kind: 'service', segmentIds: i ? [] : ['s3'] })),
+    edges: labels.slice(1).map((_, i) => ({ id: `n${i}->n${i + 1}`, from: `n${i}`, to: `n${i + 1}`, label: edgeLabels[i] })),
+    width: 0,
+    height: 0,
+  })
+
+/** A room with two topics, notes, two diagrams, a comparison and a timeline. */
 function fullRoom(): Room {
   const room = makeRoom({
     notes: [
       note('n1', 'number', 'checkouts fail', 's1', { value: '8%' }),
       note('n2', 'idea', 'Retry in the app', 's2'),
       note('n3', 'decision', 'Go with the queue', 's3'),
-      note('n4', 'idea', 'Brief support', 's3'),
-      note('n5', 'action', 'Write the alert', 's3', { owner: 'Marcus', due: 'Friday' }),
     ],
   })
   room.board.topics = [
-    { id: 'launch', title: 'Launch', gist: '', startMs: 0, segmentId: 's1' },
-    { id: 'queue', title: 'Queue', gist: '', startMs: 10_000, segmentId: 's3' },
+    { id: 'launch', title: 'Launch', gist: 'Planning the launch', startMs: 0, segmentId: 's1' },
+    { id: 'queue', title: 'Queue', gist: 'A queue in front of payments', startMs: 10_000, segmentId: 's3' },
   ]
-  room.board.clusters = [{ id: 'risks', title: 'Risks', columns: [{ label: 'Easy', noteIds: ['n4'] }] }]
-  room.board.diagram = layoutDiagram({
-    title: 'Checkout',
-    nodes: [
-      { id: 'app', label: 'App', kind: 'service', segmentIds: [] },
-      { id: 'queue', label: 'Queue', kind: 'store', segmentIds: ['s3'] },
-    ],
-    edges: [{ id: 'app->queue', from: 'app', to: 'queue' }],
-    width: 0,
-    height: 0,
-  })
+  room.board.currentTopicId = 'queue'
+  // listed out of topic order: the board puts them in topic order
+  room.board.diagrams = [diagram('payments', 'queue', ['App', 'Queue'], ['enqueue']), diagram('release', 'launch', ['Build', 'Ship'], ['then'])]
   room.board.comparisons = [
     {
       id: 'q-vs-r',
@@ -60,61 +62,68 @@ describe('plan', () => {
     // the same room plans the same ids (an update edits shapes instead of drawing new ones)
     const b = plan(room)
     expect([...b.frames.map(f => f.id), ...b.items.map(i => i.id)]).toEqual(ids)
-    expect(a.frames.map(f => f.key)).toEqual(['notes', 'cluster:risks', 'timeline', 'diagram', 'cmp:q-vs-r'])
   })
 
-  it('names stickies the way the browser looks for them', () => {
-    expect(sticky(plan(fullRoom()).items, 'n2')?.id).toBe('shape:note:n2')
-    expect(shapeIdFor.note('n2')).toBe('shape:note:n2')
+  it('the agenda on top, then a frame per diagram in topic order, then comparisons and the timeline', () => {
+    const { frames } = plan(fullRoom())
+    expect(frames.map(f => f.key)).toEqual(['agenda', 'diagram:release', 'diagram:payments', 'cmp:q-vs-r', 'timeline'])
+    const agenda = frames[0]
+    for (const frame of frames.slice(1)) expect(frame.y).toBeGreaterThan(agenda.y + agenda.h)
   })
 
-  it('leaves out deleted stickies', () => {
+  it('notes are never drawn on the board', () => {
+    const { items } = plan(fullRoom())
+    expect(items.some(i => i.id.startsWith('shape:note:'))).toBe(false)
+    expect(items.every(i => i.kind === 'geo' || i.kind === 'arrow' || i.kind === 'label')).toBe(true)
+  })
+
+  it('a numbered card per topic with its gist; the current one in violet until the meeting ends', () => {
     const room = fullRoom()
-    room.notes[1].dismissed = true
-    expect(sticky(plan(room).items, 'n2')).toBeUndefined()
+    const items = plan(room).items
+    const launch = geo(items, shapeIdFor.topic('launch'))!
+    const queue = geo(items, shapeIdFor.topic('queue'))!
+    expect(launch.text.lines.map(l => l.text)).toEqual(['1. Launch', 'Planning the launch'])
+    expect(queue.text.lines[0].text).toBe('2. Queue')
+    expect([launch.color, queue.color]).toEqual(['black', 'violet'])
+    expect(launch.segmentIds).toEqual(['s1'])
+    room.status = 'ended'
+    expect(geo(plan(room).items, shapeIdFor.topic('queue'))!.color).toBe('black')
   })
 
-  it('puts a sorted sticky in its cluster, not in the notes frame', () => {
+  it('a diagram’s boxes are named per diagram, and empty diagrams get no frame', () => {
+    const room = fullRoom()
+    room.board.diagrams.push({ id: 'empty', title: 'Nothing yet', nodes: [], edges: [], width: 0, height: 0 })
+    const { frames, items } = plan(room)
+    expect(frames.some(f => f.key === 'diagram:empty')).toBe(false)
+    const app = geo(items, shapeIdFor.node('payments', 'n0'))!
+    expect(app.parent).toBe('shape:frame:diagram:payments')
+    expect(app.segmentIds).toEqual(['s3'])
+  })
+
+  it('draws an arrow label only when it says something', () => {
     const items = plan(fullRoom()).items
-    expect(sticky(items, 'n4')?.parent).toBe('shape:frame:cluster:risks')
-    expect(sticky(items, 'n3')?.parent).toBe('shape:frame:notes')
+    const labels = Object.fromEntries(arrows(items).filter(a => a.id.includes('edge:')).map(a => [a.id, a.label]))
+    expect(labels['shape:edge:payments:n0->n1']).toBe('enqueue')
+    expect(labels['shape:edge:release:n0->n1']).toBeUndefined()
+    expect([edgeLabel('ثم'), edgeLabel(' Then '), edgeLabel('→'), edgeLabel('calls')]).toEqual([undefined, undefined, undefined, 'calls'])
   })
 
-  it('a sticky someone rewrote shows their text, and they own its text from then on', () => {
+  it('Arabic diagrams flow right to left', () => {
     const room = fullRoom()
-    room.notes[2].editedText = 'Queue, decided by Anna'
-    const item = sticky(plan(room).items, 'n3')!
-    const spec = specFor(item as Exclude<ItemPlan, { kind: 'arrow' }>)
-    if (spec.type !== 'note') throw new Error('not a sticky')
-    expect(paragraphs(spec.props.richText)).toContain('Queue, decided by Anna')
-    expect(spec.owns).not.toContain('richText')
-  })
-
-  it('stickies go in their topic’s column: the first sticky of a new topic lands under its heading', () => {
-    const room = fullRoom()
+    room.board.diagrams = [diagram('ar', undefined, ['العميل', 'الخادم', 'قاعدة البيانات'])]
     const items = plan(room).items
-    const [launch, queue] = labels(items).filter(l => l.parent === 'shape:frame:notes')
-    expect([launch.text, queue.text]).toEqual(['Launch', 'Queue'])
-    // said in s3, the segment that opened "Queue"
-    const first = sticky(items, 'n3')!
-    expect(first.x).toBe(queue.x)
-    // said before it: under "Launch"
-    expect(sticky(items, 'n2')!.x).toBe(launch.x)
+    const x = (i: number) => geo(items, shapeIdFor.node('ar', `n${i}`))!.x
+    expect(x(0)).toBeGreaterThan(x(1))
+    expect(x(1)).toBeGreaterThan(x(2))
+    expect(isRtl(['Payments queue'])).toBe(false)
+    expect(isRtl(['قائمة المدفوعات via Stripe'])).toBe(true)
   })
 
-  it('notes said before the first topic go in its column; without topics there is one "Notes" column', () => {
-    const room = fullRoom()
-    room.board.topics[0].startMs = 4_000
-    const items = plan(room).items
-    expect(sticky(items, 'n1')!.x).toBe(labels(items)[0].x)
-    room.board.topics = []
-    expect(labels(plan(room).items).filter(l => l.parent === 'shape:frame:notes').map(l => l.text)).toEqual(['Notes'])
-  })
-
-  it('a topic with no stickies gets no column', () => {
-    const room = fullRoom()
-    room.board.topics.push({ id: 'later', title: 'Later', gist: '', startMs: 60_000 })
-    expect(labels(plan(room).items).map(l => l.text)).not.toContain('Later')
+  it('agenda cards are plain geo shapes Claude owns the text of', () => {
+    const item = geo(plan(fullRoom()).items, shapeIdFor.topic('launch'))!
+    const spec = specFor(item)
+    expect(spec.type).toBe('geo')
+    expect(spec.owns).toContain('richText')
   })
 
   it('a milestone without a segment points nowhere instead of at a made-up line', () => {
@@ -130,10 +139,20 @@ describe('plan', () => {
     expect(cells).toHaveLength(2)
   })
 
+  it('frames come in rows at most ROW_W wide', () => {
+    const room = fullRoom()
+    for (let i = 0; i < 6; i++) room.board.diagrams.push(diagram(`extra-${i}`, undefined, ['A', 'B', 'C', 'D']))
+    const { frames } = plan(room)
+    const rows = new Map<number, typeof frames>()
+    for (const f of frames) rows.set(f.y, [...(rows.get(f.y) ?? []), f])
+    expect(rows.size).toBeGreaterThan(2)
+    for (const row of rows.values()) expect(Math.max(...row.map(f => f.x + f.w))).toBeLessThanOrEqual(ROW_W)
+  })
+
   it('frames never overlap, and flow around people’s shapes and frames someone moved', () => {
     const room = fullRoom()
     const obstacle = { x: 0, y: 0, w: 400, h: 300 }
-    const pinned = new Map([['shape:frame:diagram' as never, { x: 5000, y: 5000, w: 1, h: 1 }]])
+    const pinned = new Map([['shape:frame:diagram:payments' as never, { x: 5000, y: 5000, w: 1, h: 1 }]])
     const { frames } = plan(room, { obstacles: [obstacle], pinned })
     const boxes = [...frames.map(f => ({ x: f.x, y: f.y, w: f.w, h: f.h })), obstacle]
     for (let i = 0; i < boxes.length; i++) {
@@ -143,6 +162,6 @@ describe('plan', () => {
         expect(overlap, `${i} and ${j} overlap`).toBe(false)
       }
     }
-    expect(frames.find(f => f.key === 'diagram')).toMatchObject({ x: 5000, y: 5000 })
+    expect(frames.find(f => f.key === 'diagram:payments')).toMatchObject({ x: 5000, y: 5000 })
   })
 })

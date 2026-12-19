@@ -1,7 +1,7 @@
 'use client'
 
 import { useEffect, useRef, useState } from 'react'
-import { ArrowUp, ListTodo, Loader2, RotateCw, Workflow, X, type LucideIcon } from 'lucide-react'
+import { ArrowUp, Columns2, Loader2, RotateCw, Workflow, X, type LucideIcon } from 'lucide-react'
 import { Button } from '@/components/ui/button'
 import { askClaude } from '@/lib/use-room'
 import { cn } from '@/lib/utils'
@@ -9,7 +9,7 @@ import { ClaudeMark } from '../transcript-panel'
 
 /** label, what's sent, icon */
 const QUICK_ASKS: ReadonlyArray<readonly [string, string, LucideIcon]> = [
-  ['Sort notes', 'Sort the stickies', ListTodo],
+  ['Compare', 'Compare the options we discussed', Columns2],
   ['Diagram', 'Draw this as a diagram', Workflow],
 ]
 

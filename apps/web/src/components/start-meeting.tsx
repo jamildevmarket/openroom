@@ -31,8 +31,8 @@ export function StartMeeting() {
           <BoardArt className="absolute top-1/2 right-6 -z-10 hidden w-[36%] -translate-y-1/2 lg:block" />
           <h1 className="text-3xl font-semibold tracking-tight sm:text-4xl">Start a meeting</h1>
           <p className="mt-3 max-w-md text-pretty leading-6 text-muted-foreground">
-            Invite Claude to your Google Meet, or let it listen through this device with no bot in the call. It captures
-            decisions, action items and diagrams on a shared whiteboard.
+            Invite Claude to your Google Meet, or let it listen through this device with no bot in the call. It takes
+            the minutes and keeps the agenda and diagrams on a shared whiteboard.
           </p>
           <LaunchControls />
         </section>

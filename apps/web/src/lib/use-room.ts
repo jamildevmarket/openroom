@@ -152,6 +152,12 @@ export async function endMeeting(roomId: string) {
   if (!res.ok) throw await failure(res, 'Couldn’t end the meeting. Try again.')
 }
 
+/** Write a finished meeting's summary again; the new one streams in when it's done. */
+export async function rewriteSummary(roomId: string) {
+  const res = await post(`/rooms/${roomId}/summary`)
+  if (!res.ok) throw await failure(res, 'Couldn’t start the rewrite. Try again.')
+}
+
 export async function createRoom(body: z.input<typeof CreateRoomBody>): Promise<{ id: string; url: string }> {
   const res = await post('/rooms', body)
   if (!res.ok) throw await failure(res, `Couldn’t start (${res.status}). Try again.`)

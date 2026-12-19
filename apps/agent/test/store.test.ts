@@ -100,35 +100,17 @@ describe('applyOp', () => {
 
   it('an op that changes nothing logs nothing', async () => {
     const { store, room } = newRoom()
-    const res = await store.applyOp(room.id, 'remove_cluster', { id: 'none' })
+    const res = await store.applyOp(room.id, 'remove_diagram', { id: 'none' })
     expect(res.changed).toBe(false)
     expect(room.activity).toEqual([])
   })
 
-  it('lays the diagram out after a diagram op', async () => {
+  it('lays the diagrams out after a diagram op', async () => {
     const { store, room } = newRoom()
-    await store.applyOp(room.id, 'upsert_node', { id: 'a', label: 'A', kind: 'service', segmentIds: [] })
-    expect(room.board.diagram.width).toBeGreaterThan(0)
-    expect(room.board.diagram.nodes[0].x).toBeDefined()
-  })
-})
-
-describe('notes people changed on the board', () => {
-  it('dismiss, restore and edit, each broadcast once', () => {
-    const { store, room, events } = newRoom()
-    const n = store.addNote(room.id, { kind: 'idea', text: 'Queue', segmentId: 's1', quote: '' })
-    store.dismissNote(room.id, n.id)
-    store.dismissNote(room.id, n.id)
-    expect(n.dismissed).toBe(true)
-    store.restoreNote(room.id, n.id)
-    expect(n.dismissed).toBeUndefined()
-    store.editNote(room.id, n.id, '  A queue  ')
-    store.editNote(room.id, n.id, 'A queue')
-    expect(n.editedText).toBe('A queue')
-    // writing the original text back clears the edit
-    store.editNote(room.id, n.id, 'Queue')
-    expect(n.editedText).toBeUndefined()
-    expect(events.filter(e => e.type === 'note')).toHaveLength(5)
+    await store.applyOp(room.id, 'set_diagram', { id: 'flow', title: 'Flow' })
+    await store.applyOp(room.id, 'upsert_node', { diagramId: 'flow', id: 'a', label: 'A', kind: 'service', segmentIds: [] })
+    expect(room.board.diagrams[0].width).toBeGreaterThan(0)
+    expect(room.board.diagrams[0].nodes[0].x).toBeDefined()
   })
 })
 
@@ -145,12 +127,12 @@ describe('the highlighter revising a note', () => {
     expect(events.filter(e => e.type === 'note')).toHaveLength(2)
   })
 
-  it('never touches a sticky someone rewrote or deleted', () => {
+  it('never touches a note someone rewrote or deleted on an older board', () => {
     const { store, room } = newRoom()
     const edited = store.addNote(room.id, { kind: 'idea', text: 'Queue', segmentId: 's1', quote: '' })
-    store.editNote(room.id, edited.id, 'Our queue')
+    edited.editedText = 'Our queue'
     const deleted = store.addNote(room.id, { kind: 'idea', text: 'Cache', segmentId: 's1', quote: '' })
-    store.dismissNote(room.id, deleted.id)
+    deleted.dismissed = true
     for (const n of [edited, deleted]) expect(store.reviseNote(room.id, n.id, { kind: 'decision', text: 'Other', quote: '' })).toBe(false)
     expect([edited.text, deleted.text]).toEqual(['Queue', 'Cache'])
   })
@@ -210,7 +192,13 @@ describe('saved meetings', () => {
       participants: [],
       segments: [],
       notes: [],
-      board: { topics: [{ title: 'A', gist: '', startMs: 0 }], diagram: { title: '', nodes: [], edges: [] }, comparisons: [], milestones: [] },
+      board: {
+        topics: [{ title: 'A', gist: '', startMs: 0 }],
+        clusters: [{ id: 'c', title: 'Sorted', columns: [] }],
+        diagram: { title: 'Old flow', nodes: [{ id: 'a', label: 'A', kind: 'step', segmentIds: [] }], edges: [] },
+        comparisons: [],
+        milestones: [],
+      },
       activity: [],
       summary: { status: 'writing', startedAt: 1 },
       createdAt: 1,
@@ -221,5 +209,31 @@ describe('saved meetings', () => {
     expect(room).not.toHaveProperty('teammate')
     expect(room).not.toHaveProperty('suggestions')
     expect(room.summary).toBeUndefined()
+    // the one old diagram is read as a list of one; sorted stickies are gone
+    expect(room.board.diagrams.map(d => [d.id, d.title, d.nodes.length])).toEqual([['diagram', 'Old flow', 1]])
+    expect(room.board).not.toHaveProperty('clusters')
+    expect(room.board).not.toHaveProperty('diagram')
+  })
+
+  it('a rewrite cut off by a restart brings back the summary it was replacing', () => {
+    const dir = mkdtempSync(join(tmpdir(), 'openroom-store-'))
+    const persist = createPersist(dir)
+    const previous = { status: 'ready', by: 'm', createdAt: 1, summary: 'Old', decisions: [], actions: [], openQuestions: [] }
+    const saved = {
+      id: 'rw1',
+      title: 'Rewrite',
+      source: 'device',
+      status: 'listening',
+      participants: [],
+      segments: [],
+      notes: [],
+      board: { topics: [], diagrams: [], comparisons: [], milestones: [] },
+      activity: [],
+      summary: { status: 'writing', startedAt: 2, previous },
+      createdAt: 1,
+    }
+    writeFileSync(join(dir, 'rooms', 'rw1.json'), JSON.stringify(saved))
+    const [room] = new RoomStore().load(persist)
+    expect(room.summary).toMatchObject({ status: 'ready', summary: 'Old', topics: [] })
   })
 })

@@ -17,7 +17,7 @@ export type Motion = { ms: number; ease: (t: number) => number }
 export const FADE: Motion = { ms: 320, ease: ease.out }
 /** a shape makes room for something else */
 export const GLIDE: Motion = { ms: 520, ease: ease.inOut }
-/** a sticky Claude sorts into another frame flies there */
+/** a shape Claude moves into another frame flies there */
 export const FLY: Motion = { ms: 900, ease: ease.inOut }
 
 /** What Claude animates: position, opacity, and a frame's size. */

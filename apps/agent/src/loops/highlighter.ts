@@ -8,34 +8,38 @@ import { modelOptions, modelId, timedCall, waited } from './model.ts'
 import { line, liveNotes, newestFirstFit, noteText } from './transcript.ts'
 
 /**
- * The highlighter: every finished sentence → Haiku → zero or more sticky notes
- * (ideas, decisions, actions, open questions, key numbers), and whether the
- * speaker was talking directly to Claude. The controller sends addressed lines
+ * The highlighter: every finished sentence → Haiku → zero or more notes for
+ * the minutes (key points, decisions, actions, open questions, key numbers),
+ * and whether the speaker was talking directly to Claude. The controller sends addressed lines
  * to the board agent; a sentence that only mentions Claude does nothing.
  *
  * People often need two or three sentences to get an idea out, so a note goes
  * up right away and is revised as the next sentences come: each call also gets
  * the notes from the REVISE lines before the ones it judges, and may rewrite
- * them with what was said since. A sticky someone rewrote or deleted by hand is
- * never revised.
+ * them with what was said since. A note someone rewrote or deleted by hand (on
+ * an older board) is never revised.
  *
  *   trigger  each final segment, once per segment id, in transcript order (the
  *            controller queues them; when it falls behind, the waiting ones go
  *            in one call). "Yeah." and other short lines skip the model.
- *   prompt   the lines up to and including the ones judged (never later ones,
- *            even if they arrived meanwhile), which ids to judge, recent notes,
- *            and the notes it may revise (with ids)
+ *   prompt   the CONTEXT lines before the ones judged and those (never later
+ *            ones, even if they arrived meanwhile), which ids to judge, the
+ *            pace so far ("Notes so far: 12 in 30 minutes"), the notes, and
+ *            the notes it may revise (with ids)
  *   call     Haiku with structured output, 20 s deadline
- *   apply    add each note to the room (Claude puts it on the board), apply
- *            the revisions; return the segments addressed to Claude
+ *   check    a note is dropped when its quote isn't really in the sentence,
+ *            when it's a number without a figure, or when it repeats a note
+ *            already taken (ignoring case and punctuation)
+ *   apply    add each note to the room, apply the revisions; return the
+ *            segments addressed to Claude
  */
 
-/** lines of context before the first segment judged */
-const CONTEXT = 12
+/** lines of context before the first segment judged: enough to tell a walkthrough from a plan */
+export const CONTEXT = 40
 /** the notes the model sees, to avoid repeats: the newest that fit */
 const NOTES_CHARS = 4_000
 /** notes from this many lines before the first judged one may be revised with what was said since */
-export const REVISE = 4
+export const REVISE = 10
 
 /** The name, as speech-to-text writes it. Only used so a short "Claude, draw it" still goes to the model. */
 const NAMED = /(^|[^\p{L}])(claude?|clode|clod|openroom|клод|клауд)(?=[^\p{L}]|$)/iu
@@ -74,6 +78,8 @@ export async function highlight(mastra: Mastra, roomId: string, batch: Transcrip
     '',
     `Judge ${batch.length === 1 ? 'this segment' : 'these segments'}: ${batch.map(s => s.id).join(', ')}`,
     '',
+    pace(liveNotes(room.notes).length, batch.at(-1)!.startMs),
+    '',
     'Notes so far:',
     ...(notes.length ? newestFirstFit(notes, NOTES_CHARS, 'notes') : ['(none yet)']),
     '',
@@ -105,8 +111,9 @@ export async function highlight(mastra: Mastra, roomId: string, batch: Transcrip
   // ── apply ──
   if (!rooms.get(roomId)) return [] as TranscriptSegment[] // deleted while we waited
   const addressed: TranscriptSegment[] = []
+  const taken = new Set(liveNotes(room.notes).map(n => noteKey(noteText(n))))
+  const dropped = { quote: 0, value: 0, repeat: 0 }
   let unknown = 0
-  let quotesDropped = 0
   for (const r of results) {
     // only the segments asked about, each once: a made-up or repeated id is ignored
     const segment = ids.has(r.segmentId) ? batch.find(s => s.id === r.segmentId) : undefined
@@ -117,9 +124,13 @@ export async function highlight(mastra: Mastra, roomId: string, batch: Transcrip
     ids.delete(r.segmentId)
     if (r.addressed) addressed.push(segment)
     for (const note of r.notes) {
-      const quote = findQuote(segment.text, note.quote)
-      if (!quote) quotesDropped++
-      rooms.addNote(roomId, { ...note, quote, segmentId: segment.id })
+      const why = rejectNote(note, segment.text, taken)
+      if (why) {
+        dropped[why]++
+        continue
+      }
+      taken.add(noteKey(note.text))
+      rooms.addNote(roomId, { ...note, quote: findQuote(segment.text, note.quote), segmentId: segment.id })
     }
   }
 
@@ -143,10 +154,40 @@ export async function highlight(mastra: Mastra, roomId: string, batch: Transcrip
   if (revised) log(roomId, 'highlighter', { event: 'notes revised', count: revised })
 
   const missing = [...ids] // judged segments the model returned nothing for
-  if (unknown || quotesDropped || missing.length || unknownNotes) {
-    log(roomId, 'highlighter', { event: 'output repaired', unknownSegments: unknown, missingSegments: missing, quotesDropped, unknownNotes })
+  if (dropped.quote || dropped.value || dropped.repeat) log(roomId, 'highlighter', { event: 'notes dropped', dropped })
+  if (unknown || missing.length || unknownNotes) {
+    log(roomId, 'highlighter', { event: 'output repaired', unknownSegments: unknown, missingSegments: missing, unknownNotes })
   }
   return addressed
+}
+
+/** "Notes so far: 12 in 30 minutes (target: about one every 2–3 minutes)", so the model knows its own pace. */
+export function pace(count: number, atMs: number) {
+  const minutes = Math.max(1, Math.round(atMs / 60_000))
+  return `Notes so far: ${count} in ${minutes} minute${minutes === 1 ? '' : 's'} (target: about one every 2–3 minutes; above that pace, raise the bar).`
+}
+
+/** A note's words, compared ignoring case, punctuation and spacing. */
+export const noteKey = (text: string) =>
+  text
+    .toLowerCase()
+    .replace(/[^\p{L}\p{N}]+/gu, ' ')
+    .trim()
+
+type NewNote = { kind: Note['kind']; text: string; value?: string; quote: string }
+
+/**
+ * Why a note the model returned is thrown out, or undefined to keep it:
+ *   quote   its quote isn't really in the sentence (it can't be tied to what was said)
+ *   value   a number without a figure
+ *   repeat  the same words as a note already taken
+ */
+export function rejectNote(note: NewNote, sentence: string, taken: Set<string>): 'quote' | 'value' | 'repeat' | undefined {
+  if (!findQuote(sentence, note.quote)) return 'quote'
+  if (note.kind === 'number' && !note.value?.trim()) return 'value'
+  const key = noteKey(note.text)
+  if (!key || taken.has(key)) return 'repeat'
+  return undefined
 }
 
 /**

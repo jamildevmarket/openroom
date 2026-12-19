@@ -8,7 +8,7 @@ import { errorText, log } from '../log.ts'
 import { RecallMeeting, recallTokenOk } from '../meeting/recall.ts'
 import { StartError } from '../meeting/types.ts'
 import { deleteAssets, MAX_ASSET_BYTES, readAsset, readCapped, saveAsset } from '../room/assets.ts'
-import { closeRoom, getController, openRoom } from '../room/controller.ts'
+import { closeRoom, getController, openRoom, rewriteSummary } from '../room/controller.ts'
 import { rooms } from '../room/store.ts'
 import { storageWritable } from './boot.ts'
 
@@ -26,6 +26,7 @@ import { storageWritable } from './boot.ts'
  *   GET  /rooms/:id/events    live updates (Server-Sent Events)
  *   POST /rooms/:id/ask       "Ask Claude" box on the board
  *   POST /rooms/:id/end       end the meeting now
+ *   POST /rooms/:id/summary   write a finished meeting's summary again (202; it streams in when done)
  *   POST /rooms/:id/assets    an image dropped on the board (raw body, ≤ 5 MB, png/jpeg/gif/webp) → { file }
  *   GET  /rooms/:id/assets/:file   that image
  *   POST /recall/:id          Recall's transcript webhook (via the web app's /hooks/recall/:id; HMAC token, no agent token)
@@ -203,6 +204,19 @@ export const routes = [
       }
       log(id, 'room', { event: 'end requested' })
       return c.json(rooms.get(id) ?? room)
+    },
+  }),
+
+  registerApiRoute('/rooms/:id/summary', {
+    method: 'POST',
+    handler: async c => {
+      const id = c.req.param('id')
+      if (!rooms.get(id)) return c.json({ error: 'not found' }, 404)
+      const result = rewriteSummary(c.get('mastra'), id)
+      if (result === 'live') return c.json({ error: 'The summary is written when the meeting ends' }, 409)
+      if (result === 'busy') return c.json({ error: 'The summary is already being written' }, 409)
+      if (result === 'empty') return c.json({ error: 'Nobody said anything in this meeting' }, 400)
+      return c.json({ ok: true }, 202)
     },
   }),
 

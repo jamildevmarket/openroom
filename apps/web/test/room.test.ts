@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import { type Activity, emptyBoard, type Note, type Room, type TranscriptSegment } from '@openroom/shared'
 import { buildEntries } from '@/lib/entries'
-import { clock, meetingDay, toMarkdown } from '@/lib/format'
+import { clock, meetingDay, notesByTopic, toMarkdown } from '@/lib/format'
 import { reduceRoom } from '@/lib/use-room'
 
 const seg = (id: string, speaker: string, text: string, startMs: number, final = true): TranscriptSegment => ({ id, speaker, text, startMs, final })
@@ -103,7 +103,7 @@ describe('toMarkdown: the export', () => {
     expect(md).toContain('## Decisions\n- Use the queue')
     expect(md).toContain('- [ ] Write the alert (Marcus · Friday)')
     expect(md).toContain('- Who briefs support? → Priya')
-    expect(md).toContain('- Brief support on Monday')
+    expect(md).toContain('## Key points\n- Brief support on Monday')
     expect(md).toContain('- **8%** fail at peak')
     expect(md).not.toContain('Deleted')
   })
@@ -115,12 +115,16 @@ describe('toMarkdown: the export', () => {
       by: 'anthropic/claude-opus-5-5',
       createdAt: 0,
       summary: 'They chose the queue.',
+      topics: [{ title: 'Payments queue', points: ['The app calls payments directly today.', 'A queue takes a week.'], segmentIds: ['s1'] }],
       decisions: [{ text: 'Queue in front of payments', segmentIds: ['s1'] }],
       actions: [{ text: 'Alert on backlog', segmentIds: ['s1'], owner: 'Marcus' }],
       openQuestions: [],
     }
     const md = toMarkdown(r)
     expect(md).toContain('## Summary\nThey chose the queue.')
+    expect(md).toContain('## What was discussed\n\n### Payments queue\n- The app calls payments directly today.\n- A queue takes a week.')
+    // the topics cover the key points
+    expect(md).not.toContain('## Key points')
     expect(md).toContain('- Queue in front of payments')
     expect(md).toContain('- [ ] Alert on backlog (Marcus)')
     expect(md).not.toContain('Use the queue')
@@ -133,6 +137,22 @@ describe('toMarkdown: the export', () => {
     const md = toMarkdown(r)
     expect(md).toContain('| | **Queue** ✓ | Retries |\n|---|---|---|\n| Time | week | days |')
     expect(md).toContain('- **Dec 8**: Review (Priya)')
+  })
+})
+
+describe('notesByTopic: the Notes view', () => {
+  it('puts each note under the topic it was said in; notes before the first topic go with it', () => {
+    const segments = [seg('s1', 'A', 'x', 0), seg('s2', 'A', 'x', 200_000), seg('s3', 'A', 'x', 400_000)]
+    const topics = [
+      { id: 'a', title: 'A', gist: '', startMs: 100_000 },
+      { id: 'b', title: 'B', gist: '', startMs: 300_000 },
+    ]
+    const notes = [note('n1', 'idea', 'early'), note('n2', 'idea', 'mid', { segmentId: 's2' }), note('n3', 'idea', 'late', { segmentId: 's3' })]
+    expect(notesByTopic(notes, topics, segments).map(g => [g.topic?.id, g.notes.map(n => n.id)])).toEqual([
+      ['a', ['n1', 'n2']],
+      ['b', ['n3']],
+    ])
+    expect(notesByTopic(notes, [], segments).map(g => [g.topic, g.notes.length])).toEqual([[undefined, 3]])
   })
 })
 

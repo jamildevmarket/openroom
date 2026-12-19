@@ -3,7 +3,6 @@ import { Store } from '@tldraw/store'
 import { TLSocketRoom, TLSyncClient } from '@tldraw/sync-core'
 import { createShapeId, type TLRecord, type TLShape, type TLShapeId, type TLStoreProps } from '@tldraw/tlschema'
 import { afterAll, describe, expect, it, vi } from 'vitest'
-import { noteShapeKey } from '@openroom/shared'
 import { ClaudeOnCanvas, schema } from '../src/canvas/claude.ts'
 import { Loopback } from '../src/canvas/loopback.ts'
 import { rooms } from '../src/room/store.ts'
@@ -18,12 +17,13 @@ import { seg } from './helpers.ts'
 
 const socketRoom = new TLSocketRoom<TLRecord>({ schema })
 const room = rooms.create({ title: 'Canvas', source: 'device', meetingUrl: undefined })
-rooms.upsertSegment(room.id, seg('s1', 'Marcus', 'We ship on Friday', 0))
+// lines minutes apart, so each can open a topic of its own
+for (let i = 0; i < 12; i++) rooms.upsertSegment(room.id, seg(`s${i}`, 'Marcus', `Line number ${i}`, i * 200_000))
 
 const claude = new ClaudeOnCanvas(socketRoom)
-// what openCanvas does: redraw when the room's notes or board change
+// what openCanvas does: redraw when the room's board changes
 const unsubscribe = rooms.subscribe(room.id, e => {
-  if (e.type === 'note' || e.type === 'board') setTimeout(() => claude.render(rooms.require(room.id)), 0)
+  if (e.type === 'board') setTimeout(() => claude.render(rooms.require(room.id)), 0)
 })
 claude.render(room)
 
@@ -40,11 +40,17 @@ new TLSyncClient<TLRecord, Store<TLRecord, TLStoreProps>>({
 })
 
 const shape = (id: string) => person.get(id as TLShapeId) as TLShape | undefined
-const stickyOf = (noteId: string) => createShapeId(noteShapeKey(noteId))
-const NOTES_FRAME = 'shape:frame:notes' as TLShapeId
+const cardOf = (topicId: string) => createShapeId(`topic:${topicId}`)
+const AGENDA = 'shape:frame:agenda' as TLShapeId
 /** Wait until `check` passes (sync and Claude's fade-ins take a few frames). */
 const eventually = (check: () => void) => vi.waitFor(check, { timeout: 3000, interval: 20 })
-const addNote = (text: string) => rooms.addNote(room.id, { kind: 'idea', text, segmentId: 's1', quote: '' })
+let topics = 0
+/** Claude starts a new agenda topic (each on its own line, minutes after the last). */
+const addTopic = async (title: string) => {
+  const id = `t${topics}`
+  await rooms.applyOp(room.id, 'set_topic', { id, title, gist: `About ${title}`, startSegmentId: `s${topics++}` })
+  return id
+}
 
 afterAll(() => {
   unsubscribe()
@@ -54,69 +60,91 @@ afterAll(() => {
 })
 
 describe('Claude on the shared canvas', () => {
-  it('draws a sticky per note, in the notes frame, and the person sees it fade in fully', async () => {
-    const n = addNote('Ship on Friday')
+  it('draws the agenda: a card per topic in the agenda frame, and the person sees it fade in fully', async () => {
+    const t = await addTopic('Launch')
     await eventually(() => {
-      expect(shape(stickyOf(n.id))?.opacity).toBe(1)
-      expect(shape(stickyOf(n.id))?.meta.byClaude).toBe(true)
-      expect(shape(NOTES_FRAME)).toBeDefined()
+      expect(shape(cardOf(t))?.opacity).toBe(1)
+      expect(shape(cardOf(t))?.meta.byClaude).toBe(true)
+      expect(shape(cardOf(t))?.parentId).toBe(AGENDA)
     })
   })
 
-  it('a person’s copy of a Claude sticky is theirs: it survives Claude’s next render', async () => {
-    const n = addNote('Copy me')
-    await eventually(() => expect(shape(stickyOf(n.id))?.opacity).toBe(1))
+  it('a person’s copy of a Claude shape is theirs: it survives Claude’s next render', async () => {
+    const t = await addTopic('Copy me')
+    await eventually(() => expect(shape(cardOf(t))?.opacity).toBe(1))
     const copy = createShapeId()
-    person.put([{ ...shape(stickyOf(n.id))!, id: copy, parentId: 'page:page' as TLShape['parentId'], x: 3000, y: 3000 }])
+    person.put([{ ...shape(cardOf(t))!, id: copy, parentId: 'page:page' as TLShape['parentId'], x: 6000, y: 6000 }])
     // the copy loses Claude's mark
     await eventually(() => expect(shape(copy)?.meta.byClaude).toBeUndefined())
-    addNote('Something new, so Claude renders again')
+    await addTopic('Something new, so Claude renders again')
     await new Promise(r => setTimeout(r, 400))
     expect(shape(copy)).toBeDefined()
-    expect(shape(stickyOf(n.id))).toBeDefined()
+    expect(shape(cardOf(t))).toBeDefined()
   })
 
-  it('deleting a Claude sticky dismisses its note, and Claude doesn’t draw it again; undo brings both back', async () => {
-    const n = addNote('Delete me')
-    await eventually(() => expect(shape(stickyOf(n.id))?.opacity).toBe(1))
-    const deleted = shape(stickyOf(n.id))!
+  it('a card someone deleted stays deleted; undo brings it back', async () => {
+    const t = await addTopic('Delete me')
+    await eventually(() => expect(shape(cardOf(t))?.opacity).toBe(1))
+    const deleted = shape(cardOf(t))!
     person.remove([deleted.id])
-    await eventually(() => expect(rooms.require(room.id).notes.find(x => x.id === n.id)?.dismissed).toBe(true))
-    addNote('Another one')
+    await addTopic('Another one')
     await new Promise(r => setTimeout(r, 400))
     expect(shape(deleted.id)).toBeUndefined()
 
-    // undo: the browser puts the record back
+    // undo: the browser puts the record back, and Claude keeps it
     person.put([deleted])
-    await eventually(() => expect(rooms.require(room.id).notes.find(x => x.id === n.id)?.dismissed).toBeUndefined())
+    await addTopic('And one more')
+    await new Promise(r => setTimeout(r, 400))
     expect(shape(deleted.id)?.meta.byClaude).toBe(true)
   })
 
-  it('rewriting a sticky changes the note’s text (without Claude’s header), and Claude keeps their words', async () => {
-    const n = rooms.addNote(room.id, { kind: 'decision', text: 'Ship Friday', segmentId: 's1', quote: '' })
-    await eventually(() => expect(shape(stickyOf(n.id))?.opacity).toBe(1))
-    const sticky = shape(stickyOf(n.id))!
-    if (sticky.type !== 'note') throw new Error('not a sticky')
-    const p = (text: string, bold = false) => ({ type: 'paragraph', content: [{ type: 'text', text, ...(bold ? { marks: [{ type: 'bold' }] } : {}) }] })
-    person.put([{ ...sticky, props: { ...sticky.props, richText: { type: 'doc', content: [p('Decided', true), p('Ship on Monday instead')] } } }])
-    await eventually(() => expect(rooms.require(room.id).notes.find(x => x.id === n.id)?.editedText).toBe('Ship on Monday instead'))
-    addNote('Render again')
-    await new Promise(r => setTimeout(r, 300))
-    expect(JSON.stringify(shape(sticky.id)?.props)).toContain('Ship on Monday instead')
+  it('a sticky an older board drew for a note is taken off; the note stays', async () => {
+    const note = rooms.addNote(room.id, { kind: 'idea', text: 'From an older board', segmentId: 's0', quote: '' })
+    const old = createShapeId(`note:${note.id}`)
+    const card = shape(cardOf('t0'))!
+    person.put([
+      {
+        ...card,
+        id: old,
+        type: 'note',
+        parentId: 'page:page' as TLShape['parentId'],
+        meta: { byClaude: true, noteId: note.id },
+        props: {
+          color: 'yellow',
+          labelColor: 'black',
+          size: 's',
+          font: 'sans',
+          align: 'start',
+          verticalAlign: 'start',
+          richText: { type: 'doc', content: [] },
+          fontSizeAdjustment: 1,
+          growY: 0,
+          url: '',
+          scale: 1,
+          textLastEditedBy: null,
+        },
+      } as TLShape,
+    ])
+    await eventually(() => expect(shape(old)).toBeDefined())
+    // let it reach Claude over the sync socket (on a real old board it's there when Claude joins)
+    await new Promise(r => setTimeout(r, 400))
+    await addTopic('Render again')
+    await eventually(() => expect(shape(old)).toBeUndefined())
+    expect(rooms.require(room.id).notes.find(n => n.id === note.id)?.dismissed).toBeUndefined()
   })
 
   it('a deleted frame comes back when there is something new to put in it', async () => {
-    await eventually(() => expect(shape(NOTES_FRAME)).toBeDefined())
-    const children = person.allRecords().filter((r): r is TLShape => r.typeName === 'shape' && r.parentId === NOTES_FRAME)
+    await eventually(() => expect(shape(AGENDA)).toBeDefined())
+    const children = person.allRecords().filter((r): r is TLShape => r.typeName === 'shape' && r.parentId === AGENDA)
     // tldraw deletes a frame's children with it
-    person.remove([NOTES_FRAME, ...children.map(c => c.id)])
-    await eventually(() => expect(shape(NOTES_FRAME)).toBeUndefined())
+    person.remove([AGENDA, ...children.map(c => c.id)])
+    await eventually(() => expect(shape(AGENDA)).toBeUndefined())
     await new Promise(r => setTimeout(r, 300))
-    expect(shape(NOTES_FRAME)).toBeUndefined()
-    const n = addNote('After the frame was deleted')
+    expect(shape(AGENDA)).toBeUndefined()
+    const t = await addTopic('After the frame was deleted')
     await eventually(() => {
-      expect(shape(NOTES_FRAME)).toBeDefined()
-      expect(shape(stickyOf(n.id))?.parentId).toBe(NOTES_FRAME)
+      expect(shape(AGENDA)).toBeDefined()
+      expect(shape(cardOf(t))?.parentId).toBe(AGENDA)
     })
   })
 

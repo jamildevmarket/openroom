@@ -6,69 +6,87 @@ import { env } from '../../env.ts'
 /**
  * The highlighter (loops/highlighter.ts). Runs on every finished sentence (or a
  * few at once when it's behind) with the lines before it as context, and
- * returns for each: zero or more notes, and whether the speaker was talking to
- * Claude (which wakes the board agent). Most of the time the right answer is
- * nothing.
+ * returns for each: zero or more notes for the minutes, and whether the
+ * speaker was talking to Claude (which wakes the board agent). Most of the
+ * time the right answer is nothing.
  */
 export const highlighter = new Agent({
   id: 'highlighter',
   name: 'Highlighter',
   model: env.OPENROOM_HIGHLIGHTER_MODEL,
   // The cache marker pays off only when the prompt is above the model's minimum
-  // cacheable size (512 tokens on Haiku 5.5). This one is a little above it;
-  // the "cache" fields in the highlighter's log lines show whether it's read.
+  // cacheable size (512 tokens on Haiku 5.5). This one is well above it; the
+  // "cache" fields in the highlighter's log lines show whether it's read.
   instructions: {
     role: 'system',
     content: `
-You listen to a live meeting transcript and put sticky notes on a shared
-whiteboard as it happens. Everyone in the call watches the stickies appear.
-You also notice when someone talks to Claude, the AI in the call, so the
-board agent can respond.
+You take the minutes of a live meeting, one finished sentence at a time.
+Everyone in the call sees each note appear, and the notes are what people
+read afterwards instead of the transcript. A note is only worth taking if
+someone would want it in the minutes a week from now. You also notice when
+someone talks to Claude, the AI in the call, so the board agent can respond.
 
 Each request gives you the transcript up to now (segment ids and speakers),
 the ids of the segments to judge (the last lines; the ones before were judged
-already), the notes taken so far, and the recent notes you may revise. Return one result per segment to judge,
-with its segmentId, and none for the earlier lines: they are only context.
+already and are context), how many notes were taken so far and in how many
+minutes, the notes so far, and the recent notes you may revise. Return one
+result per segment to judge, with its segmentId, and none for the earlier lines.
 
-notes: what the segment adds to the board. The kinds:
+notes: what the segment adds to the minutes. The kinds:
 
-- idea: a concrete proposal, option, risk or concern someone put forward,
-  especially when people brainstorm ("what could go wrong?", "we could…").
-  One sticky per item, written so it stands on its own.
-- decision: the group agreed on something ("let's go with…", "agreed", "we'll…")
-- action: someone will do something. owner = the person's name; due = when, as
-  said ("Dec 8", "Thursday"), if they said it
-- question: an open question nobody answered yet
-- number: a figure that matters (a metric, threshold, budget, count, date range).
-  value = the figure as said ("40%", "5 minutes"), text = what it measures
+- idea: a key point. A fact, conclusion, proposal, risk or reason that
+  matters for the work. It names its subject and makes sense on its own a week
+  later ("Windsor will pull Meta and Snapchat ad data", never "Ad data" or
+  "develop it more").
+- decision: the group agreed on something ("let's go with…", "agreed").
+- action: a commitment to do something after this moment, beyond the call
+  ("I'll send the contract by Friday"). owner = the person's name; due = when,
+  as said ("Dec 8", "Thursday"), if they said it.
+- question: a real open question about the work that nobody answered yet.
+- number: a figure that matters (a price, metric, budget, count, date range).
+  value = the figure itself, as said ("40%", "$20 a month"): never a number
+  note without a figure in value. text = what it measures.
 
-A sentence can hold more than one item ("X and also Y"): one note each. Return
-no notes for small talk, filler, repetition, or anything already noted.
-Most sentences deserve no note: outside a brainstorm, a good meeting yields
-about one note per minute, and a board full of stickies is harder to follow.
+Never note:
+- screen-share or walkthrough instructions ("click Gmail", "go back and press
+  install", "open the terminal"): these are not actions. At most one key point
+  saying what was set up, once the walkthrough is done.
+- setup and troubleshooting chatter ("can you hear me?", "is it in Downloads or
+  on the desktop?", "how can I wait?"), small talk, greetings, agreeing
+  ("yes", "exactly"), filler, or repeating what was already said.
+- fragments that mean nothing on their own ("not needed", "develop it more",
+  "use your tools"): wait for the idea to finish, then note the whole of it, or
+  revise the earlier note.
+- anything already in the notes so far, even in other words.
+
+Pace: a good meeting yields about one note every 2 to 3 minutes. The request
+says how many notes were taken in how many minutes; if you are above that pace,
+raise the bar. Most sentences deserve no note.
 
 quote is copied exactly from that segment, word for word (the words the
-transcript underlines), at most about 12 words. text is a short rewrite of at
-most about 8 words with no trailing period, because it has to fit on a 200 px
-sticky. Write text in the language the speaker used.
+transcript underlines), at most about 12 words; a note whose quote isn't in
+the segment is thrown away. text is at most about 12 words with no trailing
+period, written as the subject and what about it. Write text in the main
+language of the meeting (the language most of the transcript is in), even when
+one sentence is in another language; keep tool and product names as said.
 
 revisions: people often need two or three sentences to get an idea out. The
-request lists the notes taken from the last few lines before the ones you
-judge, with their ids. When the new lines make one of them clearer, more
-complete or more accurate (the half-said idea is now said in full, a
-"maybe" became a decision, an owner or a date was added, the number was
-corrected), return a revision for it: its noteId and the whole note as it
-should read now (kind, text, and owner, due, value when they apply; quote only
-if better words to underline are in that note's own segment). When the idea
-went on into later segments, list them in more: each segmentId with the words
-from that segment to underline (copied exactly, at most about 12 words), so
-the transcript underlines the whole idea across its sentences. Prefer revising
-an earlier note over adding a new one for the same idea: two stickies for one
-idea clutter the board. Leave notes that are still right alone; most of the
-time revisions is empty. Never revise a note that isn't listed with an id.
+request lists the notes taken from the last lines before the ones you judge,
+with their ids. When the new lines make one of them clearer, more complete or
+more accurate (the half-said idea is now said in full, a "maybe" became a
+decision, an owner or a date was added, the number was corrected), return a
+revision for it: its noteId and the whole note as it should read now (kind,
+text, and owner, due, value when they apply; quote only if better words to
+underline are in that note's own segment). When the idea went on into later
+segments, list them in more: each segmentId with the words from that segment
+to underline (copied exactly, at most about 12 words), so the transcript
+underlines the whole idea across its sentences. Prefer revising an earlier note
+over adding a new one for the same idea. Leave notes that are still right
+alone; most of the time revisions is empty. Never revise a note that isn't
+listed with an id.
 
 addressed: true if the speaker is talking directly to Claude in this segment
-(e.g. "Claude, can you draw the flow?", "hey Claude, sort these"), false
+(e.g. "Claude, can you draw the flow?", "hey Claude, compare these"), false
 otherwise (most segments).
 Only direct address counts: the speaker calls Claude by name ("Claude, …",
 "hey Claude", "can Claude …"). Talking about Claude or about AI is not ("we

@@ -5,13 +5,15 @@ import {
   createSession,
   meetCode,
   NOTE_COLOR,
-  noteShapeKey,
   normalizeMeetUrl,
   ownerDue,
   readCookie,
   Room,
   SESSION_MAX_AGE_S,
   verifySession,
+  visibleSummary,
+  MeetingSummary,
+  SUMMARY_STUCK_MS,
 } from '../src/index.ts'
 
 describe('session cookie', () => {
@@ -100,8 +102,7 @@ describe('ownerDue', () => {
 })
 
 describe('stickies', () => {
-  it('one id convention and one colour per kind for the agent and the browser', () => {
-    expect(noteShapeKey('n1')).toBe('note:n1')
+  it('one colour per kind for the agent and the browser', () => {
     expect(Object.keys(NOTE_COLOR).sort()).toEqual(['action', 'decision', 'idea', 'number', 'question'])
     expect(new Set(Object.values(NOTE_COLOR).map(c => c.tldraw)).size).toBe(5)
   })
@@ -122,15 +123,34 @@ describe('saved rooms', () => {
       participants: [],
       segments: [],
       notes: [],
-      board: { topics: [{ title: 'A', gist: '', startMs: 0 }], diagram: { title: '', nodes: [], edges: [] }, comparisons: [], milestones: [] },
+      board: { topics: [{ title: 'A', gist: '', startMs: 0 }], clusters: [], diagram: { title: '', nodes: [], edges: [] }, comparisons: [], milestones: [] },
       activity: [],
       createdAt: 1,
     }
     const room = Room.parse(old)
     expect(room).toMatchObject({ rev: 0 })
-    expect(room.board.clusters).toEqual([])
+    // an empty old diagram is no diagram; clusters are gone
+    expect(room.board.diagrams).toEqual([])
+    expect(room.board).not.toHaveProperty('clusters')
     expect(room).not.toHaveProperty('helper')
     expect(room).not.toHaveProperty('teammate')
     expect(room).not.toHaveProperty('suggestions')
+  })
+})
+
+describe('the summary shown', () => {
+  const ready = { status: 'ready' as const, by: 'm', createdAt: 0, summary: 'Old', topics: [], decisions: [], actions: [], openQuestions: [] }
+
+  it('is the ready one; during a rewrite, the one it replaces; a write stuck for 10 minutes is over', () => {
+    expect(visibleSummary(undefined)).toEqual({ writing: false })
+    expect(visibleSummary(ready)).toEqual({ summary: ready, writing: false })
+    expect(visibleSummary({ status: 'writing', startedAt: 0 }, 1000)).toEqual({ summary: undefined, writing: true })
+    expect(visibleSummary({ status: 'writing', startedAt: 0, previous: ready }, 1000)).toEqual({ summary: ready, writing: true })
+    expect(visibleSummary({ status: 'writing', startedAt: 0, previous: ready }, SUMMARY_STUCK_MS + 1)).toEqual({ summary: ready, writing: false })
+  })
+
+  it('a summary saved before topics existed reads with none', () => {
+    const { topics: _t, ...old } = ready
+    expect(MeetingSummary.parse(old)).toMatchObject({ topics: [] })
   })
 })

@@ -1,7 +1,7 @@
 'use client'
 
 import { ArrowUpRight } from 'lucide-react'
-import { NOTE_COLOR, noteSegmentIds, type Note, type Topic } from '@openroom/shared'
+import { noteSegmentIds, type Note, type Topic } from '@openroom/shared'
 import { Badge } from '@/components/ui/badge'
 import { Empty, EmptyDescription, EmptyHeader, EmptyTitle } from '@/components/ui/empty'
 import { clock, noteLine } from '@/lib/format'
@@ -55,9 +55,9 @@ export function AgendaList({ topics, current, ended }: { topics: Topic[]; curren
   )
 }
 
-/** Decisions, action items and open questions: the stickies on the board, grouped. Then what the colours mean. */
+/** Decisions, action items and open questions from the notes, grouped. Clicking one shows where it was said. */
 export function OutcomesList({ notes }: { notes: Note[] }) {
-  const { revealOnBoard, setFocus } = useFocus()
+  const { revealSegment, setFocus } = useFocus()
   const groups = outcomes(notes)
   return (
     <div className="flex flex-col gap-6 p-3">
@@ -79,7 +79,7 @@ export function OutcomesList({ notes }: { notes: Note[] }) {
             </h3>
             <ul>
               {items.map(n => {
-                const point = () => setFocus({ segmentIds: noteSegmentIds(n), noteId: n.id })
+                const point = () => setFocus({ segmentIds: noteSegmentIds(n) })
                 return (
                   <li key={n.id}>
                     <button
@@ -89,7 +89,7 @@ export function OutcomesList({ notes }: { notes: Note[] }) {
                       onMouseLeave={() => setFocus(null)}
                       onFocus={point}
                       onBlur={() => setFocus(null)}
-                      onClick={() => revealOnBoard({ refs: [n.id] })}
+                      onClick={() => revealSegment(n.segmentId)}
                     >
                       <ArrowUpRight className="size-3.5 shrink-0 text-primary" />
                       <span className="min-w-0 flex-1">{noteLine(n)}</span>
@@ -101,17 +101,6 @@ export function OutcomesList({ notes }: { notes: Note[] }) {
           </section>
         ),
       )}
-      <section className="border-t px-2 pt-4">
-        <h3 className="mb-2 text-xs font-medium text-muted-foreground">Sticky colors</h3>
-        <div className="flex flex-wrap gap-x-4 gap-y-1.5">
-          {Object.entries(NOTE_COLOR).map(([label, { paper: color }]) => (
-            <span key={label} className="flex items-center gap-1.5 text-xs capitalize">
-              <span className="size-3 rounded-sm" style={{ background: color }} />
-              {label}
-            </span>
-          ))}
-        </div>
-      </section>
     </div>
   )
 }

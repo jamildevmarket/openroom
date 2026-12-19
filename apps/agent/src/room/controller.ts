@@ -1,6 +1,6 @@
 import { randomUUID } from 'node:crypto'
 import type { Mastra } from '@mastra/core'
-import type { CreateRoomBody, Room, TranscriptSegment } from '@openroom/shared'
+import { visibleSummary, type CreateRoomBody, type Room, type TranscriptSegment } from '@openroom/shared'
 import { closeCanvas, openCanvas, retireClaude } from '../canvas/server.ts'
 import { env, missingModelKeys, modelsReady } from '../env.ts'
 import { errorText, log } from '../log.ts'
@@ -18,10 +18,11 @@ import { rooms } from './store.ts'
  * Runs one meeting. The meeting source feeds transcript segments in, and two
  * live loops turn them into the board (plus the notes writer once at the end):
  *
- *   highlighter   every finished sentence → Haiku → sticky notes, and
+ *   highlighter   every finished sentence → Haiku → notes for the minutes, and
  *                 whether it was said to Claude                    (loops/highlighter.ts)
  *   board agent   every ~25 s, or "Claude, draw …" → Opus + board tools (loops/board.ts)
  *   notes writer  once when the meeting ends → Opus → summary      (loops/notes-writer.ts)
+ *                 (and again on "Rewrite summary": rewriteSummary below)
  *
  * Every request to Claude (said out loud or typed on the board) goes to the
  * board agent.
@@ -132,7 +133,7 @@ export class RoomController {
   private judged = new Set<string>()
   /** final segments the board agent had seen at its last successful run */
   private boardSeen = 0
-  /** notes the board agent had seen: a sticky that landed after its last run still needs sorting */
+  /** notes the board agent had seen: a note that landed after its last run (an open question someone may answer) */
   private boardNotesSeen = 0
   private failures = { highlighter: 0, 'board agent': 0 }
   private troubleNotice?: string
@@ -477,6 +478,39 @@ export async function reattachRoom(mastra: Mastra, room: Room) {
     rooms.setStatus(room.id, 'ended')
     log(room.id, 'room', { event: 'interrupted by restart', reason: errorText(err) })
   }
+}
+
+/** meetings whose summary is being rewritten right now */
+const rewriting = new Set<string>()
+
+/**
+ * Write a finished meeting's summary again from the whole transcript (the
+ * "Rewrite summary" button). Returns at once; the room shows "Writing the
+ * summary…" and the new summary lands when it's done. If the rewrite fails,
+ * the summary it was replacing comes back.
+ */
+export function rewriteSummary(mastra: Mastra, roomId: string): 'started' | 'live' | 'busy' | 'empty' {
+  const room = rooms.get(roomId)
+  if (room?.status !== 'ended' || getController(roomId)) return 'live'
+  if (rewriting.has(roomId) || visibleSummary(room.summary).writing) return 'busy'
+  if (!room.segments.some(s => s.final)) return 'empty'
+  const previous = visibleSummary(room.summary).summary
+  rewriting.add(roomId)
+  rooms.setSummary(roomId, { status: 'writing', startedAt: Date.now(), ...(previous ? { previous } : {}) })
+  log(roomId, 'room', { event: 'summary rewrite started' })
+  void Promise.race([
+    writeSummary(mastra, room),
+    sleep(NOTES_WRITER_TIMEOUT_MS + 5_000).then(() => Promise.reject(new Error('notes writer timed out'))),
+  ])
+    .then(({ content, model }) => {
+      if (rooms.get(roomId)) rooms.setSummary(roomId, { status: 'ready', by: model, createdAt: Date.now(), ...content })
+    })
+    .catch(err => {
+      log(roomId, 'room', { event: 'summary rewrite failed, the old one stays', error: errorText(err) })
+      if (rooms.get(roomId)) rooms.setSummary(roomId, previous)
+    })
+    .finally(() => rewriting.delete(roomId))
+  return 'started'
 }
 
 /** Forget a deleted meeting's controller so nothing runs against it again. */

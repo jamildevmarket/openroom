@@ -12,13 +12,13 @@ import {
   ListTodo,
   X,
 } from 'lucide-react'
-import { noteQuotes, noteSegmentIds, type Activity, type Note, type Room, type TranscriptSegment } from '@openroom/shared'
+import { noteQuotes, type Activity, type Note, type Room, type TranscriptSegment } from '@openroom/shared'
 import { buildEntries, type Entry } from '@/lib/entries'
 import { Speaker } from '@/components/people'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs'
-import { clock, NOTE_LABEL } from '@/lib/format'
+import { clock, NOTE_LABEL, noteLine } from '@/lib/format'
 import { cn } from '@/lib/utils'
 import { AgendaList, OutcomesList, outcomeCount } from './board-lists'
 import { useFocus } from './focus'
@@ -39,7 +39,7 @@ const isPanelTab = (v: string): v is PanelTab => v === 'transcript' || v === 'ag
 
 type PanelProps = {
   room: Room
-  /** the room's notes without deleted stickies */
+  /** the room's notes without deleted ones */
   notes: Note[]
   visible: boolean
   tab: PanelTab
@@ -182,7 +182,7 @@ const Turn = memo(
 )
 
 function Segment({ segment, marks }: { segment: TranscriptSegment; marks: Mark[] }) {
-  const { focus, setFocus, revealOnBoard } = useFocus()
+  const { focus } = useFocus()
   const notes = marks.filter(m => m.first).map(m => m.note)
   const lit = !!focus?.segmentIds.includes(segment.id)
 
@@ -203,26 +203,18 @@ function Segment({ segment, marks }: { segment: TranscriptSegment; marks: Mark[]
         <div className="mt-1.5 mb-1 flex flex-wrap gap-1.5">
           {notes.map(n => {
             const Icon = NOTE_ICON[n.kind]
-            const point = () => setFocus({ segmentIds: noteSegmentIds(n), noteId: n.id })
             return (
               <Badge
                 key={n.id}
-                asChild
                 variant="outline"
-                className="animate-rise cursor-pointer gap-1 rounded-full bg-background font-normal text-muted-foreground transition-colors hover:border-claude/40 hover:text-foreground"
+                title={NOTE_LABEL[n.kind]}
+                className="animate-rise h-auto max-w-full gap-1 rounded-full bg-background py-0.5 text-left font-normal whitespace-normal text-muted-foreground"
               >
-                <button
-                  type="button"
-                  onMouseEnter={point}
-                  onMouseLeave={() => setFocus(null)}
-                  onFocus={point}
-                  onBlur={() => setFocus(null)}
-                  onClick={() => revealOnBoard({ refs: [n.id] })}
-                >
-                  <Icon className="text-claude" />
-                  {n.kind === 'number' ? n.value : NOTE_LABEL[n.kind]}
-                  {n.owner && <span className="opacity-70">· {n.owner}</span>}
-                </button>
+                <Icon className="shrink-0 text-claude" />
+                <span>
+                  {n.kind === 'number' && n.value && <strong className="font-medium text-foreground">{n.value} </strong>}
+                  {noteLine(n)}
+                </span>
               </Badge>
             )
           })}
@@ -234,7 +226,6 @@ function Segment({ segment, marks }: { segment: TranscriptSegment; marks: Mark[]
 
 /** The segment text with each note's quote underlined (one warm stroke). */
 function QuotedText({ text, marks }: { text: string; marks: Mark[] }) {
-  const { setFocus, revealOnBoard } = useFocus()
   const spans = marks
     .map(({ note, quote }) => ({ note, quote, at: quote ? text.indexOf(quote) : -1 }))
     .filter(s => s.at >= 0)
@@ -243,29 +234,9 @@ function QuotedText({ text, marks }: { text: string; marks: Mark[] }) {
   let cursor = 0
   for (const { note, quote, at } of spans) {
     if (at < cursor) continue // overlapping quotes: keep the first
-    const point = () => setFocus({ segmentIds: noteSegmentIds(note), noteId: note.id })
     parts.push(<Fragment key={`text-${cursor}`}>{text.slice(cursor, at)}</Fragment>)
     parts.push(
-      // biome-ignore lint/a11y/useSemanticElements: a quote inside running text; a <button> is inline-block and would stop long quotes wrapping with the sentence
-      <mark
-        // biome-ignore lint/a11y/noNoninteractiveElementToInteractiveRole: same reason: the highlighted quote is the control
-        role="button"
-        tabIndex={0}
-        onKeyDown={event => {
-          if (event.key === 'Enter' || event.key === ' ') {
-            event.preventDefault()
-            revealOnBoard({ refs: [note.id] })
-          }
-        }}
-        key={note.id}
-        data-quote-note={note.id}
-        className="quote-mark inline cursor-pointer bg-transparent text-left text-inherit"
-        onMouseEnter={point}
-        onMouseLeave={() => setFocus(null)}
-        onFocus={point}
-        onBlur={() => setFocus(null)}
-        onClick={() => revealOnBoard({ refs: [note.id] })}
-      >
+      <mark key={note.id} className="quote-mark inline bg-transparent text-inherit" title={noteLine(note)}>
         {quote}
       </mark>,
     )

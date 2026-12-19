@@ -3,6 +3,7 @@ import { DIAGRAM_NODE, type Diagram } from '@openroom/shared'
 import { layoutDiagram } from '../src/room/layout.ts'
 
 const diagram = (ids: string[], edges: [string, string][]): Diagram => ({
+  id: 'd',
   title: '',
   nodes: ids.map(id => ({ id, label: id, kind: 'step', segmentIds: [] })),
   edges: edges.map(([from, to]) => ({ id: `${from}->${to}`, from, to })),
@@ -30,20 +31,23 @@ describe('layoutDiagram', () => {
     expect(Math.abs(p.b.y - p.c.y)).toBeGreaterThanOrEqual(DIAGRAM_NODE.h)
   })
 
-  it('a long flow wraps into balanced rows of at most four ranks', () => {
+  it('a flow of up to 8 boxes stays on one row, and the frame fits every node', () => {
     const ids = ['1', '2', '3', '4', '5', '6', '7']
     const d = layoutDiagram(diagram(ids, ids.slice(1).map((id, i) => [ids[i], id] as [string, string])))
     const p = pos(d)
-    const rows = new Set(Object.values(p).map(v => v.y))
-    expect(rows.size).toBe(2)
-    // 7 ranks → 4 + 3: the fifth step starts the second row, back at the left
-    expect(p['5'].x).toBe(p['1'].x)
-    expect(p['5'].y).toBeGreaterThan(p['1'].y)
-    // the frame fits every node
+    expect(new Set(Object.values(p).map(v => v.y)).size).toBe(1)
     for (const { x, y } of Object.values(p)) {
       expect(x + DIAGRAM_NODE.w).toBeLessThanOrEqual(d.width)
       expect(y + DIAGRAM_NODE.h).toBeLessThanOrEqual(d.height)
     }
+  })
+
+  it('orders each rank by where its parents are, so arrows don’t cross', () => {
+    // a → x, b → y, but the model listed y before x: x goes next to a, y next to b
+    const d = layoutDiagram(diagram(['a', 'b', 'y', 'x'], [['a', 'x'], ['b', 'y']]))
+    const p = pos(d)
+    expect(p.a.y).toBeLessThan(p.b.y)
+    expect(p.x.y).toBeLessThan(p.y.y)
   })
 
   it('survives a cycle, and drops self-edges and arrows to missing nodes', () => {

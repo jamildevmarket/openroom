@@ -3,18 +3,16 @@ import type { TLSocketRoom } from '@tldraw/sync-core'
 import { TLDOCUMENT_ID, type TLBinding, type TLPageId, type TLParentId, type TLRecord, type TLShape, type TLShapeId } from '@tldraw/tlschema'
 import { getIndexAbove, type IndexKey } from '@tldraw/utils'
 import type { AgentStatus, Room } from '@openroom/shared'
-import { rooms } from '../room/store.ts'
 import { Animator, FADE, FLY, GLIDE } from './animate.ts'
 import { EchoFilter } from './echo.ts'
 import { claudeMeta, isClaudes, PeoplesChoices } from './ownership.ts'
-import { PeopleEdits, type NoteFeedback } from './people.ts'
+import { PeopleEdits } from './people.ts'
 import { plan, STICKY, type Box, type FramePlan, type ItemPlan, type Plan, type Surroundings } from './plan.ts'
 import { ClaudePresence } from './presence.ts'
 import { CanvasSession, type CanvasConnection } from './session.ts'
 import { arrowBinding, arrowShape, arrowSpec, createShape, frameShape, ownedKey, rewriteShape, specFor, type Placement } from './shapes.ts'
 
 export { schema, type CanvasConnection } from './session.ts'
-export type { NoteFeedback } from './people.ts'
 
 /**
  * Claude, as just another collaborator on the shared tldraw canvas.
@@ -29,12 +27,12 @@ export type { NoteFeedback } from './people.ts'
  * board, and Claude writes only the difference, as ordinary shapes. Claude owns
  * the content, people own the canvas:
  *
- *   - new shapes fade in, moved ones glide (a sticky Claude sorts flies there)
+ *   - new shapes fade in, moved ones glide
  *   - a shape someone dragged stays where they put it, unless Claude explicitly
  *     moves it into another frame
- *   - a sticky someone rewrote keeps their text, and the room's note follows it
- *   - a shape someone deleted stays deleted (a sticky takes its note with it);
- *     undo brings it back
+ *   - a shape someone deleted stays deleted; undo brings it back
+ *   - what an older board had and the plan no longer has (a sticky per note,
+ *     the old single diagram) is taken off; the notes themselves stay
  *   - people's own drawings, and their copies of Claude's shapes, are never touched
  */
 
@@ -58,18 +56,17 @@ export class ClaudeOnCanvas {
   private presence = new ClaudePresence()
   private closed = false
 
-  constructor(socketRoom: TLSocketRoom<TLRecord>, feedback: NoteFeedback = rooms) {
+  constructor(socketRoom: TLSocketRoom<TLRecord>) {
     this.animator = new Animator(
       id => this.shape(id),
       shapes => transact(() => this.put(shapes)),
     )
     const canvas = {
-      room: () => this.room,
       shape: (id: TLShapeId) => this.shape(id),
       has: (id: TLShapeId) => this.store.has(id),
       put: (shapes: TLShape[]) => this.put(shapes),
     }
-    this.people = new PeopleEdits(canvas, this.echoes, this.choices, this.animator, feedback)
+    this.people = new PeopleEdits(canvas, this.echoes, this.choices, this.animator)
     // join the canvas as a sync client; people's changes come back through it
     this.session = new CanvasSession(socketRoom, this.presence.record, {
       joined: fresh => this.joined(fresh),
@@ -118,14 +115,12 @@ export class ClaudeOnCanvas {
 
   /**
    * Leave the canvas for good (the meeting ended, or was deleted). Stops the
-   * presence timer, animations and listeners, reports any sticky edit still
-   * settling, then hangs up the loopback socket so Claude's cursor leaves the
+   * presence timer, animations and listeners, then hangs up the loopback socket so Claude's cursor leaves the
    * board. Safe to call more than once.
    */
   close() {
     if (this.closed) return
     this.closed = true
-    this.people.flush()
     this.presence.close()
     // finish what's mid-flight, so nothing is left half faded in
     if (this.loaded) this.animator.finish()
@@ -253,7 +248,7 @@ export class ClaudeOnCanvas {
 
     if (at !== this.placed.get(item.id)) {
       if (shape.parentId !== item.parent) {
-        // Claude moved it to another frame (sorted into a cluster): it flies there, even if someone had moved it
+        // Claude moved it to another frame: it flies there, even if someone had moved it
         this.put([this.reparent(shape, item.parent)])
         this.animator.start(item.id, { x: item.x, y: item.y, opacity: 1 }, FLY)
         this.choices.unpin(item.id)
@@ -367,7 +362,7 @@ export class ClaudeOnCanvas {
     return { x: shape?.x ?? frame.x, y: shape?.y ?? frame.y, w: frame.w, h: frame.h }
   }
 
-  /** Where an item ends up (a sorted sticky is still mid-flight). */
+  /** Where an item ends up (it may still be mid-flight). */
   private plannedBox(board: Plan, id: TLShapeId): Box | null {
     const item = board.items.find(i => i.id === id)
     if (!item || item.kind === 'arrow') {
@@ -381,7 +376,7 @@ export class ClaudeOnCanvas {
     const keptWhereMoved = shape && this.choices.pinned.has(item.id) && shape.parentId === item.parent
     const x = frameAt.x + (keptWhereMoved ? shape.x : item.x)
     const y = frameAt.y + (keptWhereMoved ? shape.y : item.y)
-    const size = item.kind === 'sticky' ? { w: STICKY, h: STICKY } : item.kind === 'label' ? { w: item.w, h: 24 } : { w: item.w, h: item.h }
+    const size = item.kind === 'label' ? { w: item.w, h: 24 } : { w: item.w, h: item.h }
     return { x, y, ...size }
   }
 }

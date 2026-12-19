@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { continuation, findQuote, revisableNotes, tooShort } from '../src/loops/highlighter.ts'
+import { CONTEXT, continuation, findQuote, noteKey, pace, rejectNote, REVISE, revisableNotes, tooShort } from '../src/loops/highlighter.ts'
 import { usageFields } from '../src/log.ts'
 import { failureReason } from '../src/loops/model.ts'
 import { checkSummary } from '../src/loops/notes-writer.ts'
@@ -7,7 +7,7 @@ import { CHUNK, newestFirstFit, selectionBlock, today, transcriptParts } from '.
 import { makeRoom, seg } from './helpers.ts'
 
 describe('the notes writer’s output is checked before anyone sees it', () => {
-  const raw = (over = {}) => ({ summary: '  We picked the queue.  ', decisions: [], actions: [], openQuestions: [], ...over })
+  const raw = (over = {}) => ({ summary: '  We picked the queue.  ', topics: [], decisions: [], actions: [], openQuestions: [], ...over })
 
   it('drops segment ids that aren’t in the transcript, and items left with none', () => {
     const { content, droppedIds, droppedItems } = checkSummary(
@@ -44,15 +44,60 @@ describe('the notes writer’s output is checked before anyone sees it', () => {
     expect(content.decisions).toHaveLength(25)
     expect(content.decisions[0].segmentIds).toEqual(['s1', 's2', 's3'])
   })
+
+  it('keeps a topic’s points even when its ids are wrong; drops empty topics and repeated points', () => {
+    const { content } = checkSummary(
+      raw({
+        topics: [
+          { title: 'Payments queue.', points: ['The app calls payments directly today.', ' The queue takes a week to build. '], segmentIds: ['s2', 'seg-99'] },
+          { title: 'Made-up ids', points: ['Support needs a brief before launch.'], segmentIds: ['seg-404'] },
+          { title: 'Empty', points: [], segmentIds: ['s1'] },
+          { title: 'Repeat', points: ['the app calls payments directly today'], segmentIds: ['s1'] },
+        ],
+      }),
+      makeRoom(),
+    )
+    expect(content.topics).toEqual([
+      { title: 'Payments queue', points: ['The app calls payments directly today.', 'The queue takes a week to build.'], segmentIds: ['s2'] },
+      { title: 'Made-up ids', points: ['Support needs a brief before launch.'], segmentIds: [] },
+    ])
+  })
+
+  it('reads a summary written before topics existed', () => {
+    const { summary: _s, topics: _t, ...rest } = raw()
+    expect(checkSummary({ summary: 'Old', ...rest }, makeRoom()).content.topics).toEqual([])
+  })
 })
 
 describe('the highlighter', () => {
+  it('sees 40 lines of context and may revise notes from the last 10', () => {
+    expect([CONTEXT, REVISE]).toEqual([40, 10])
+  })
+
   it('may revise only the live, unedited notes from the last few lines before the judged ones', () => {
-    const finals = ['s1', 's2', 's3', 's4', 's5', 's6'].map((id, i) => ({ id, speaker: 'A', text: 'x', startMs: i, final: true }))
+    const finals = Array.from({ length: REVISE + 2 }, (_, i) => ({ id: `s${i + 1}`, speaker: 'A', text: 'x', startMs: i, final: true }))
     const note = (id: string, segmentId: string, extra = {}) => ({ id, kind: 'idea' as const, text: id, segmentId, quote: '', createdAt: 0, ...extra })
-    const notes = [note('old', 's1'), note('ok', 's2'), note('ok2', 's5'), note('gone', 's4', { dismissed: true }), note('mine', 's3', { editedText: 'y' }), note('now', 's6')]
-    // judging s6: the 4 lines before it are s2–s5
-    expect(revisableNotes(notes, finals, 5).map(n => n.id)).toEqual(['ok', 'ok2'])
+    const last = `s${REVISE + 2}`
+    const notes = [note('old', 's1'), note('ok', 's2'), note('ok2', 's5'), note('gone', 's4', { dismissed: true }), note('mine', 's3', { editedText: 'y' }), note('now', last)]
+    // judging the last line: the REVISE lines before it are s2 on
+    expect(revisableNotes(notes, finals, REVISE + 1).map(n => n.id)).toEqual(['ok', 'ok2'])
+  })
+
+  it('tells the model its own pace', () => {
+    expect(pace(12, 30 * 60_000)).toMatch(/^Notes so far: 12 in 30 minutes/)
+    expect(pace(0, 10_000)).toMatch(/^Notes so far: 0 in 1 minute /)
+  })
+
+  it('throws out notes not tied to the sentence, numbers without a figure, and repeats', () => {
+    const sentence = 'The tool costs twenty dollars a month for each seat'
+    const taken = new Set([noteKey('Windsor pulls Meta ad data')])
+    const n = (over = {}) => ({ kind: 'idea' as const, text: 'Seats cost $20 a month', quote: 'twenty dollars a month', ...over })
+    expect(rejectNote(n(), sentence, taken)).toBeUndefined()
+    expect(rejectNote(n({ quote: '' }), sentence, taken)).toBe('quote')
+    expect(rejectNote(n({ quote: 'something never said' }), sentence, taken)).toBe('quote')
+    expect(rejectNote(n({ kind: 'number', text: 'Cost of use' }), sentence, taken)).toBe('value')
+    expect(rejectNote(n({ kind: 'number', value: '$20' }), sentence, taken)).toBeUndefined()
+    expect(rejectNote(n({ text: 'windsor pulls Meta ad-data.' }), sentence, taken)).toBe('repeat')
   })
 
   it('underlines a revised note across the later sentences it went on into, only with words really said there', () => {

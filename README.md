@@ -2,20 +2,18 @@
 
 openroom puts Claude in your Google Meet call. A bot joins the call and posts one link in the chat. Everyone opens it and sees the live transcript next to a shared whiteboard ([tldraw](https://tldraw.dev)) that fills up as people talk:
 
-- **Notes**: sticky notes for ideas, decisions, action items (with owner and due date), open questions and key numbers. One column per agenda topic, each signed with who said it. A question gets marked answered when someone answers it.
-- **Diagram**: how the thing you're discussing works, redrawn as the plan changes.
+- **Agenda**: a card per topic on top of the board, with where the conversation is on it. A topic is a subject people spend minutes on, not every detour.
+- **Diagrams**: a small diagram (at most 8 boxes) for each subject a picture explains: how a system works, a process, a choice. Never a click-by-click walkthrough. Arabic diagrams read right to left.
 - **Options**: alternatives side by side, with the criteria people mentioned and the chosen one marked.
 - **Timeline**: every date and deadline that came up.
-- **"Claude, sort these…"**: Claude sorts notes into labelled columns in a new frame, and they fly there.
-- **Notes tab**: after the call, a summary with decisions, action items and open questions. Export it as Markdown.
+- **Notes**: the minutes as they happen: key points, decisions, action items (with owner and due date), open questions and key numbers, grouped by agenda topic in the Notes tab and underlined in the transcript. About one every 2–3 minutes; walkthrough steps, setup chatter and fragments are left out.
+- **Notes tab**: after the call, full minutes: an overview, what was discussed topic by topic, decisions, action items and open questions. Rewrite them any time; export them as Markdown.
 
 The whiteboard is multiplayer ([tldraw sync](https://tldraw.dev/docs/sync)). Claude is one more collaborator on it, with its own cursor and name. Move, edit or delete anything: Claude never moves what you moved or brings back what you deleted. Select anything and **Ask Claude about this**.
 
-Everything links back to the words it came from. Hover a note and its sentence lights up in the transcript.
+Everything links back to the words it came from. Hover a diagram box and its sentence lights up in the transcript.
 
 ![The whiteboard after a planning call](docs/board.png)
-
-!["Claude, sort these from easiest to hardest"](docs/board-sort.png)
 
 ## How it works
 
@@ -27,9 +25,10 @@ Google Meet
 apps/agent: one Mastra server, one room per meeting
    │
    ├─ highlighter    Haiku, every finished sentence      → notes
-   ├─ board agent    Opus + board tools, every ~25 s,    → topics, diagram, options,
-   │                 or right away when addressed          timeline, sorted frames
-   └─ notes writer   Opus, once when the meeting ends    → summary in the Notes tab
+   ├─ board agent    Opus + board tools, every ~25 s,    → agenda, diagrams, options,
+   │                 or right away when addressed          timeline
+   └─ notes writer   Opus, when the meeting ends         → minutes in the Notes tab
+                     (and on "Rewrite summary")
    │
    ├─ SSE updates stream  /rooms/:id/events ─────────────┐  transcript, notes,
    │                                                     │  Notes tab
@@ -48,7 +47,7 @@ Each meeting is a room. The room store keeps the transcript, the notes and the b
 | `apps/agent/src/room/controller.ts` | One meeting: the meeting source, the three AI parts, asks, ending the meeting |
 | `apps/agent/src/room/store.ts` | The rooms: state, the status a meeting can be in, the event stream, saving |
 | `apps/agent/src/room/board-ops.ts` | Everything the board agent can do to the board. The board agent's Mastra tools go through it |
-| `apps/agent/src/room/layout.ts` | Lays out the diagram: left to right, wrapping into rows |
+| `apps/agent/src/room/layout.ts` | Lays out each diagram: left to right in ranks, ordered so arrows cross as little as possible |
 | `apps/agent/src/room/persist.ts` | Meetings on disk (`rooms/<id>.json`, `canvas/<id>.json`) |
 | `apps/agent/src/loops` | The highlighter, the board agent, the notes writer, and the prompts they share |
 | `apps/agent/src/mastra` | The Mastra server: agents, board tools, HTTP routes, boot and shutdown |
@@ -169,6 +168,7 @@ The agent serves these. The browser reaches them as `/api/rooms/…` on the web 
 | `GET /rooms/:id/events` | Server-Sent Events: `snapshot`, then `segment`, `note`, `board`, `activity`, `status`, `notice`, `participants`, `summary`, `deleted` |
 | `POST /rooms/:id/ask` | Ask Claude: `{ text, from?, selection? }`. Sent directly to the board agent. 429 when too many asks are waiting |
 | `POST /rooms/:id/end` | End the meeting now. Claude makes a last pass over the board, then the notes writer runs |
+| `POST /rooms/:id/summary` | Write a finished meeting's summary again from the whole transcript (202). The old one stays until the new one lands, and comes back if the rewrite fails |
 | `POST /rooms/:id/assets` | An image dropped on the board (raw body, up to 5 MB: png, jpeg, gif, webp) → `{ file }` |
 | `GET /rooms/:id/assets/:file` | That image |
 | `POST /recall/:id` | Recall's transcript webhook, reached through the web app's `/hooks/recall/:id`. Checked with a token in the URL, not `AGENT_TOKEN` |

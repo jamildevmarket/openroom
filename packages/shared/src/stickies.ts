@@ -1,22 +1,15 @@
 /**
- * Conventions for Claude's stickies that the agent (which draws them) and the
- * browser (which finds and colours them) must agree on, kept in one place.
+ * Sticky colours, agreed between the agent and the browser. Claude no longer
+ * draws a sticky per note (notes live in the Notes view), but people still put
+ * their own stickies on the board, and older boards have Claude's.
  */
 
 /** Note kinds, as in index.ts (repeated here so this file has no imports). */
 type Kind = 'idea' | 'decision' | 'action' | 'question' | 'number'
 
 /**
- * The key of a note's sticky on the canvas. tldraw's shape id is
- * `createShapeId(noteShapeKey(id))`, i.e. "shape:note:<id>": the agent's plan
- * and the browser's "show on the board" both build it this way.
- */
-export const noteShapeKey = (noteId: string) => `note:${noteId}`
-
-/**
- * Sticky colours per kind: the tldraw colour name the agent writes on the
- * shape, and the paper colour the browser paints that name with (and shows in
- * the colour legend).
+ * Sticky colours per kind: the tldraw colour name, and the paper colour the
+ * browser paints that name with.
  */
 export const NOTE_COLOR = {
   idea: { tldraw: 'yellow', paper: '#ffe695' },

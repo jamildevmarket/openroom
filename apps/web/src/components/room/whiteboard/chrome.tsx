@@ -240,7 +240,7 @@ function EmptyHint({ ended }: { ended: boolean }) {
         <EmptyDescription>
           {ended
             ? 'You can still draw or add sticky notes.'
-            : 'Ideas and decisions appear here as you talk. Ask Claude to sketch a diagram or sort the notes.'}
+            : 'The agenda appears here as you talk. Ask Claude to sketch a diagram or compare options.'}
         </EmptyDescription>
       </EmptyHeader>
     </Empty>

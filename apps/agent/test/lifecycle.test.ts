@@ -11,7 +11,7 @@ const { rooms } = await import('../src/room/store.ts')
 /** Run timers and promise callbacks forward. */
 const tick = (ms = 0) => vi.advanceTimersByTimeAsync(ms)
 
-const summary: SummaryContent = { summary: 'They chose the queue.', decisions: [{ text: 'Use the queue', segmentIds: ['s1'] }], actions: [], openQuestions: [] }
+const summary: SummaryContent = { summary: 'They chose the queue.', topics: [], decisions: [{ text: 'Use the queue', segmentIds: ['s1'] }], actions: [], openQuestions: [] }
 
 /** A live meeting with a fake bot and fake agents, already in the call. */
 async function meeting(handlers: Parameters<typeof fakeMastra>[0] = {}) {

@@ -8,17 +8,19 @@ import { MeetingSummary, type SummaryEvent } from './summary.ts'
  * The agent never draws pixels. It keeps a small, typed model of the meeting and
  * the web app renders it:
  *
- *   notes        the highlighter (every finished sentence): ideas, decisions,
- *                action items, open questions, key numbers. Each one is a sticky.
+ *   notes        the highlighter (every finished sentence): the minutes as they
+ *                happen: key points, decisions, action items, open questions,
+ *                key numbers. Shown in the Notes view and the side panel, grouped
+ *                by agenda topic; never drawn on the board.
  *   board        the board agent (every ~25 s or "Claude, …"): the current topic
- *                and the agenda so far, sticky clusters ("sort these by…"), a
- *                diagram, option comparisons, a timeline
+ *                and the agenda so far, a small diagram per subject, option
+ *                comparisons, a timeline
  *   activity     a log of what Claude changed, shown inline in the transcript
  *
- * Claude draws all of it on a shared tldraw whiteboard (as a sync client on the
- * agent server, see apps/agent/src/canvas). People can move and edit what
- * Claude drew; when they delete or rewrite one of its stickies, the note is
- * marked here too (dismissed / editedText) so prompts and exports follow.
+ * Claude draws the board on a shared tldraw whiteboard (as a sync client on the
+ * agent server, see apps/agent/src/canvas): the agenda on top, then one frame
+ * per diagram, then comparisons and the timeline. People can move and edit
+ * what Claude drew.
  *
  * Everything keeps the id of the transcript segment it came from, so the board
  * can jump from any item back to the exact words.
@@ -40,7 +42,8 @@ export type TranscriptSegment = z.infer<typeof TranscriptSegment>
 // ── Notes (the highlighter) ────────────────────────────────────────────────────
 
 /**
- * idea: a proposal, risk, concern or option someone put forward (brainstorm items)
+ * idea: a key point (stored as `idea` so older meetings still read): a point
+ *   worth having in the minutes, naming its subject so it stands on its own
  * decision · action · question · number: what the meeting produced
  */
 export const NoteKind = z.enum(['idea', 'decision', 'action', 'question', 'number'])
@@ -65,9 +68,9 @@ export const Note = z.object({
   more: z.array(z.object({ segmentId: z.string(), quote: z.string() })).optional(),
   /** question: set when someone answered it later (segmentId: where, absent when typed on the board) */
   answer: z.object({ text: z.string(), segmentId: z.string().optional() }).optional(),
-  /** someone deleted this sticky on the board: leave it out of prompts and exports */
+  /** older meetings: someone deleted this note's sticky on the board; left out of prompts and exports */
   dismissed: z.boolean().optional(),
-  /** someone rewrote the sticky's text on the board: use it instead of `text` */
+  /** older meetings: someone rewrote the note's sticky on the board; used instead of `text` */
   editedText: z.string().optional(),
   createdAt: z.number(),
   /** the highlighter rewrote it once the next few sentences made the idea clearer */
@@ -88,7 +91,7 @@ export const Topic = z.object({
   title: z.string(),
   /** one sentence: where the conversation is on this topic */
   gist: z.string(),
-  /** when the topic started: the start of the segment that opened it. Stickies said from here on go in its column. */
+  /** when the topic started: the start of the segment that opened it. Notes said from here on belong to it. */
   startMs: z.number(),
   /** the segment that opened it, when the board agent said which */
   segmentId: z.string().optional(),
@@ -122,7 +125,14 @@ export const DiagramEdge = z.object({
 })
 export type DiagramEdge = z.infer<typeof DiagramEdge>
 
+/** Hard limits on a diagram, so it stays small enough to read at a glance (the board ops enforce them). */
+export const DIAGRAM_LIMITS = { nodes: 8, label: 32, detail: 40 } as const
+
+/** One small diagram about one subject. A meeting has a few at most. */
 export const Diagram = z.object({
+  id: z.string(),
+  /** the agenda topic it belongs to, so the board can place it in meeting order */
+  topicId: z.string().optional(),
   title: z.string(),
   nodes: z.array(DiagramNode),
   edges: z.array(DiagramEdge),
@@ -155,39 +165,42 @@ export const Milestone = z.object({
 export type Milestone = z.infer<typeof Milestone>
 
 /**
- * Stickies Claude sorted on request ("Claude, sort these from easiest to
- * hardest"): a titled frame with labelled columns. A note sits in at most one
- * cluster; the rest stay in the default notes frame, grouped by topic.
+ * Boards saved before diagrams were a list had one `diagram` (and sticky
+ * `clusters`, now gone): read the old diagram as a list of one.
  */
-export const Cluster = z.object({
-  id: z.string(),
-  title: z.string(),
-  columns: z.array(z.object({ label: z.string(), noteIds: z.array(z.string()) })),
-})
-export type Cluster = z.infer<typeof Cluster>
+function upgradeBoard(raw: unknown) {
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw) || 'diagrams' in raw) return raw
+  const { diagram, clusters: _clusters, ...rest } = raw as Record<string, unknown>
+  const old = diagram && typeof diagram === 'object' ? (diagram as Record<string, unknown>) : undefined
+  const nodes = Array.isArray(old?.nodes) ? old.nodes : []
+  return { ...rest, diagrams: old && nodes.length ? [{ id: 'diagram', ...old, title: old.title || 'Diagram' }] : [] }
+}
 
-export const Board = z.object({
-  /** the agenda, in the order the topics started */
-  topics: z.array(Topic),
-  /** the topic being discussed now (people can go back to an earlier one); absent = the last one */
-  currentTopicId: z.string().optional(),
-  clusters: z.array(Cluster).default([]),
-  diagram: Diagram,
-  comparisons: z.array(Comparison),
-  milestones: z.array(Milestone),
-})
+export const Board = z.preprocess(
+  upgradeBoard,
+  z.object({
+    /** the agenda, in the order the topics started */
+    topics: z.array(Topic),
+    /** the topic being discussed now (people can go back to an earlier one); absent = the last one */
+    currentTopicId: z.string().optional(),
+    /** one small diagram per subject that needed a picture, in the order they were started */
+    diagrams: z.array(Diagram).default([]),
+    comparisons: z.array(Comparison),
+    milestones: z.array(Milestone),
+  }),
+)
 export type Board = z.infer<typeof Board>
 
 export const emptyBoard = (): Board => ({
   topics: [],
-  clusters: [],
-  diagram: { title: '', nodes: [], edges: [], width: 0, height: 0 },
+  diagrams: [],
   comparisons: [],
   milestones: [],
 })
 
 // ── Activity ────────────────────────────────────────────────────────────────
 
+/** `cluster` only in older meetings' activity (sorted stickies are gone) */
 export const ActivityTarget = z.enum(['topic', 'cluster', 'diagram', 'comparison', 'timeline', 'notes'])
 export type ActivityTarget = z.infer<typeof ActivityTarget>
 
@@ -197,7 +210,7 @@ export const Activity = z.object({
   atMs: z.number(),
   text: z.string(),
   target: ActivityTarget,
-  /** what it touched (cluster id, diagram node ids, note ids…), so the board can point at it */
+  /** what it touched (topic id, diagram id or node ids, note ids…), so the board can point at it */
   refs: z.array(z.string()).default([]),
 })
 export type Activity = z.infer<typeof Activity>

@@ -1,6 +1,6 @@
 import type { Mastra } from '@mastra/core'
 import { RequestContext } from '@mastra/core/request-context'
-import type { Note } from '@openroom/shared'
+import { DIAGRAM_LIMITS, type Note } from '@openroom/shared'
 import { env } from '../env.ts'
 import type { BoardRequestContext } from '../mastra/tools/board-tools.ts'
 import { rooms } from '../room/store.ts'
@@ -10,13 +10,13 @@ import type { Ask } from './types.ts'
 
 /**
  * The board agent: Opus with board tools keeps the structure of the board:
- * the topic, sticky clusters, a diagram, comparisons, the timeline.
+ * the agenda, a small diagram per subject, comparisons, the timeline.
  *
  *   trigger  every ~25 s when there's new speech, right away when someone
  *            asks for a change to the board ("Claude, draw …", or typed), and
  *            once more at the end (the controller schedules it: one run at a
  *            time, asks in order)
- *   prompt   whole transcript blocks (cached), then the stickies, the newest
+ *   prompt   whole transcript blocks (cached), then the notes, the newest
  *            lines, the board and the request (see transcript.ts)
  *   call     Opus, streaming tool calls, 90 s deadline
  *   apply    each tool call edits the room as it happens (mastra/tools/board-tools.ts)
@@ -24,7 +24,7 @@ import type { Ask } from './types.ts'
 
 /** the whole meeting up to 600 lines; past that the newest 400–600, sliding 200 at a time (each slide rewrites the cache once) */
 const WINDOW = { keep: 400, step: 200 }
-/** the sticky list is cut to its newest notes past this size, so a long meeting can't grow the prompt without end */
+/** the notes list is cut to its newest notes past this size, so a long meeting can't grow the prompt without end */
 const NOTES_CHARS = 16_000
 
 export async function runBoardAgent(mastra: Mastra, roomId: string, ask?: Ask) {
@@ -35,14 +35,18 @@ export async function runBoardAgent(mastra: Mastra, roomId: string, ask?: Ask) {
   // Stable first, changing last (transcript.ts): the whole transcript blocks
   // end in the cache marker; the notes, the newest lines, the board, today's
   // date and the request all change from run to run, so they come after it.
-  const { diagram, ...rest } = room.board
+  const { diagrams, ...rest } = room.board
   const board = {
     ...rest,
-    diagram: {
-      title: diagram.title,
-      nodes: diagram.nodes.map(({ x, y, ...n }) => n),
-      edges: diagram.edges,
-    },
+    // what the model needs of each diagram: no layout, and how much room is left in it
+    diagrams: diagrams.map(({ id, topicId, title, nodes, edges }) => ({
+      id,
+      topicId,
+      title,
+      boxes: `${nodes.length} of ${DIAGRAM_LIMITS.nodes}`,
+      nodes: nodes.map(({ x, y, ...n }) => n),
+      edges,
+    })),
   }
   const label = (n: Note) =>
     [n.kind, n.value, noteText(n), n.owner && `owner ${n.owner}`, n.answer && `answered: ${n.answer.text}`]
@@ -54,7 +58,7 @@ export async function runBoardAgent(mastra: Mastra, roomId: string, ask?: Ask) {
     ...whole,
     text(
       [
-        'Sticky notes on the board (id, kind, text), oldest first:',
+        'Notes taken so far (id, kind, text), oldest first:',
         ...(notes.length ? newestFirstFit(notes.map(n => `- [${n.id}] ${label(n)}`), NOTES_CHARS, 'notes') : ['(none)']),
       ].join('\n'),
     ),

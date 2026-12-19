@@ -9,7 +9,7 @@ import type { JsonObject } from '@tldraw/utils'
  * does: Claude's ids come from the plan ("shape:note:<id>", "shape:frame:notes"),
  * and a copy always gets a fresh random id from tldraw, which never has a second
  * ':' in it. So Claude only ever edits or removes shapes it created, and a
- * person's copy of a sticky is theirs.
+ * person's copy of one of Claude's shapes is theirs.
  */
 
 /** Claude's mark. Boards saved before the rename used `meta.or`, so either counts. */

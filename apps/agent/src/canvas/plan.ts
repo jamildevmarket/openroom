@@ -1,30 +1,34 @@
 import { createShapeId, type TLShapeId } from '@tldraw/tlschema'
-import { DIAGRAM_NODE, noteShapeKey, type ActivityTarget, type Comparison, type DiagramNode, type Note, type Room } from '@openroom/shared'
+import { DIAGRAM_NODE, type ActivityTarget, type Comparison, type Diagram, type DiagramNode, type Room, type Topic } from '@openroom/shared'
 
 /**
  * Room → what should be on the whiteboard. Pure: no editor, no canvas, so it's
  * easy to reason about (and to test). claude.ts compares the plan with the
  * canvas and writes only the difference.
  *
- * The board is a handful of frames, laid out in two columns:
+ * Someone who missed the meeting should be able to follow it from the board,
+ * so it holds the structure, not every note (notes live in the Notes view):
  *
- *   ┌ Notes (sticky per note, one column per agenda topic) ┐  ┌ Diagram ───────┐
- *   └──────────────────────────────────────────────────────┘  └────────────────┘
- *   ┌ <cluster title> (Claude sorted these on request) ────┐  ┌ <comparison> ──┐
- *   └──────────────────────────────────────────────────────┘  └────────────────┘
- *   ┌ Timeline ────────────────────────────────────────────┐
+ *   ┌ Agenda: one numbered card per topic, with its gist ──────────────────┐
+ *   └──────────────────────────────────────────────────────────────────────┘
+ *   ┌ <diagram> ──┐  ┌ <diagram> ──┐  ┌ <comparison> ──┐  ┌ Timeline ──┐
+ *   └─────────────┘  └─────────────┘  └────────────────┘  └────────────┘
  *
- * Every shape has a stable id derived from what it shows, so an update moves
- * or edits the existing shape instead of drawing a new one.
+ * Diagrams come in topic order, then comparisons and the timeline, in rows at
+ * most ROW_W wide, flowing around anything people placed. Every shape has a
+ * stable id derived from what it shows, so an update moves or edits the
+ * existing shape instead of drawing a new one.
  */
 
+/** a person's sticky on the board (for flowing around it) */
 export const STICKY = 200
-const GAP = 16
 const PAD = 32
-const LABEL_H = 44
-const COL_GAP = 40
 const FRAME_GAP = 112
-const MAX_ROWS = 4
+/** rows of frames are at most this wide */
+export const ROW_W = 2600
+const CARD = { w: 300, h: 168, gap: 16 }
+/** a gist longer than this is cut, so the card's text never spills out */
+const GIST_CHARS = 120
 
 export const sid = (key: string) => createShapeId(key)
 
@@ -45,7 +49,6 @@ export type FramePlan = {
 }
 
 export type ItemPlan =
-  | { kind: 'sticky'; id: TLShapeId; parent: TLShapeId; x: number; y: number; note: Note; speaker?: string }
   | { kind: 'label'; id: TLShapeId; parent: TLShapeId; x: number; y: number; w: number; text: string }
   | {
       kind: 'geo'
@@ -77,107 +80,35 @@ export type Surroundings = {
   pinned: Map<TLShapeId, Box>
 }
 
-/** The ids sync and the overlays use for a ref (note id, node id, cluster id…). */
+/** The ids sync and the overlays use for a ref (topic id, node id…). */
 export const shapeIdFor = {
-  /** the browser finds a note's sticky the same way (noteShapeKey in @openroom/shared) */
-  note: (id: string) => sid(noteShapeKey(id)),
-  node: (id: string) => sid(`node:${id}`),
+  topic: (id: string) => sid(`topic:${id}`),
+  node: (diagramId: string, id: string) => sid(`node:${diagramId}:${id}`),
   milestone: (id: string) => sid(`ms:${id}`),
 }
 
 export function plan(room: Room, around: Surroundings = { obstacles: [], pinned: new Map() }): Plan {
-  const { board, segments } = room
-  // a sticky someone deleted on the board is off the board for good (until they undo)
-  const notes = room.notes.filter(note => !note.dismissed)
-  const segById = new Map(segments.map(segment => [segment.id, segment]))
-  const left: FramePlan[] = []
-  const right: FramePlan[] = []
+  const { board } = room
+  const frames: FramePlan[] = []
   const items: ItemPlan[] = []
 
-  // ── stickies ────────────────────────────────────────────────────────────
-  const clustered = new Set(board.clusters.flatMap(cluster => cluster.columns.flatMap(col => col.noteIds)))
-  const loose = notes.filter(note => !clustered.has(note.id))
+  // ── agenda ──────────────────────────────────────────────────────────────
+  // the topic being discussed now (none once the meeting has ended)
+  const current = room.status === 'ended' ? undefined : (board.currentTopicId ?? board.topics.at(-1)?.id)
+  if (board.topics.length) frames.push(agendaFrame(board.topics, current, items))
 
-  if (loose.length) {
-    // one column per agenda topic, in meeting order; notes before the first topic go with it
-    const topics = board.topics.length ? board.topics : [{ id: 'all', title: 'Notes', startMs: 0, gist: '' }]
-    const columns = topics.map(topic => ({ key: topic.id, label: topic.title, notes: [] as Note[] }))
-    for (const note of loose) {
-      const saidAt = segById.get(note.segmentId)?.startMs ?? 0
-      let column = 0
-      for (let k = 0; k < topics.length; k++) if (topics[k].startMs <= saidAt) column = k
-      columns[column].notes.push(note)
-    }
-    const frame = stickyFrame(
-      'notes',
-      'Notes',
-      'black',
-      'notes',
-      columns.filter(column => column.notes.length),
-      items,
-      segById,
-    )
-    left.push(frame)
-  }
-
-  const noteById = new Map(notes.map(note => [note.id, note]))
-  for (const cluster of board.clusters) {
-    const columns = cluster.columns.map((col, i) => ({
-      key: `${i}`,
-      label: col.label,
-      notes: col.noteIds.map(id => noteById.get(id)).filter((note): note is Note => !!note),
-    }))
-    const frame = stickyFrame(`cluster:${cluster.id}`, cluster.title, 'blue', 'cluster', columns, items, segById)
-    frame.refs.push(cluster.id)
-    left.push(frame)
-  }
-
-  // ── diagram ─────────────────────────────────────────────────────────────
-  const diagram = board.diagram
-  if (diagram.nodes.length) {
-    const id = sid('frame:diagram')
-    right.push({
-      key: 'diagram',
-      id,
-      name: diagram.title || 'Diagram',
-      color: 'black',
-      x: 0,
-      y: 0,
-      w: diagram.width + PAD * 2,
-      h: diagram.height + PAD * 2,
-      target: 'diagram',
-      refs: diagram.nodes.map(node => node.id),
-    })
-    for (const node of diagram.nodes) {
-      items.push({
-        kind: 'geo',
-        id: shapeIdFor.node(node.id),
-        parent: id,
-        x: PAD + (node.x ?? 0),
-        y: PAD + (node.y ?? 0),
-        w: DIAGRAM_NODE.w,
-        h: DIAGRAM_NODE.h,
-        ...nodeStyle(node),
-        text: { lines: [{ text: node.label, bold: true }, ...(node.detail ? [{ text: node.detail }] : [])] },
-        ref: node.id,
-        segmentIds: node.segmentIds,
-      })
-    }
-    for (const edge of diagram.edges) {
-      items.push({
-        kind: 'arrow',
-        id: sid(`edge:${edge.id}`),
-        parent: id,
-        from: shapeIdFor.node(edge.from),
-        to: shapeIdFor.node(edge.to),
-        label: edge.label,
-        ref: edge.id,
-      })
-    }
-  }
+  // ── diagrams, in topic order ────────────────────────────────────────────
+  const topicAt = new Map(board.topics.map((t, i) => [t.id, i]))
+  const order = (d: Diagram) => (d.topicId !== undefined && topicAt.has(d.topicId) ? topicAt.get(d.topicId)! : board.topics.length)
+  const diagrams = board.diagrams
+    .map((d, i) => ({ d, i }))
+    .filter(({ d }) => d.nodes.length)
+    .sort((a, b) => order(a.d) - order(b.d) || a.i - b.i)
+    .map(({ d }) => d)
+  for (const diagram of diagrams) frames.push(diagramFrame(diagram, items))
 
   // ── comparisons ─────────────────────────────────────────────────────────
-  for (const comparison of board.comparisons) right.push(comparisonFrame(comparison, items))
+  for (const comparison of board.comparisons) frames.push(comparisonFrame(comparison, items))
 
   // ── timeline ────────────────────────────────────────────────────────────
   const milestones = board.milestones
@@ -186,7 +117,7 @@ export function plan(room: Room, around: Surroundings = { obstacles: [], pinned:
     const W = 200
     const H = 92
     const STEP = W + 64
-    left.push({
+    frames.push({
       key: 'timeline',
       id,
       name: 'Timeline',
@@ -229,34 +160,44 @@ export function plan(room: Room, around: Surroundings = { obstacles: [], pinned:
     })
   }
 
-  // ── place the frames: two columns, flowing around what's already there ──
+  place(frames, around)
+  return { frames, items }
+}
+
+/**
+ * Place the frames: the agenda on a row of its own, then the rest in rows at
+ * most ROW_W wide, each frame moved down past anything already there. A frame
+ * someone dragged stays where they put it, and the rest flows around it.
+ */
+function place(frames: FramePlan[], around: Surroundings) {
   const taken: Box[] = [...around.obstacles]
-  for (const frame of [...left, ...right]) {
+  for (const frame of frames) {
     const at = around.pinned.get(frame.id)
     if (at) taken.push({ ...at, w: frame.w, h: frame.h })
   }
-  const stack = (frames: FramePlan[], x: number) => {
-    let y = 0
-    for (const frame of frames) {
-      const at = around.pinned.get(frame.id)
-      if (at) {
-        // someone put it there: leave it, it's already in `taken`
-        frame.x = at.x
-        frame.y = at.y
-        continue
-      }
-      y = freeY(taken, x, y, frame.w, frame.h)
-      frame.x = x
-      frame.y = y
-      taken.push({ x, y, w: frame.w, h: frame.h })
-      y += frame.h + FRAME_GAP
+  let rowY = 0
+  let x = 0
+  let rowBottom = 0
+  for (const frame of frames) {
+    const at = around.pinned.get(frame.id)
+    if (at) {
+      frame.x = at.x
+      frame.y = at.y
+      continue
     }
+    const newRow = x > 0 && (x + frame.w > ROW_W || frame.key === 'agenda')
+    if (newRow) {
+      rowY = rowBottom + FRAME_GAP
+      x = 0
+    }
+    const y = freeY(taken, x, rowY, frame.w, frame.h)
+    frame.x = x
+    frame.y = y
+    taken.push({ x, y, w: frame.w, h: frame.h })
+    rowBottom = Math.max(rowBottom, y + frame.h)
+    // the agenda has its row to itself
+    x = frame.key === 'agenda' ? ROW_W + 1 : x + frame.w + FRAME_GAP
   }
-  stack(left, 0)
-  const leftW = Math.max(0, ...left.filter(frame => !around.pinned.has(frame.id)).map(frame => frame.w))
-  stack(right, left.length ? leftW + FRAME_GAP : 0)
-
-  return { frames: [...left, ...right], items }
 }
 
 /** The first y at or below `y` where a w×h box at x clears everything taken (with a gap). */
@@ -270,52 +211,110 @@ function freeY(taken: Box[], x: number, y: number, w: number, h: number) {
   return y
 }
 
-/** A frame of sticky columns: a label on top of each, stickies stacked (wrapping after MAX_ROWS). */
-function stickyFrame(
-  key: string,
-  name: string,
-  color: FramePlan['color'],
-  target: ActivityTarget,
-  columns: { key: string; label: string; notes: Note[] }[],
-  items: ItemPlan[],
-  segById: Map<string, { speaker: string }>,
-): FramePlan {
-  const id = sid(`frame:${key}`)
-  let x = PAD
-  let rowsMax = 1
-  const refs: string[] = []
-  columns.forEach((col, ci) => {
-    const sub = Math.max(1, Math.ceil(col.notes.length / MAX_ROWS))
-    const w = sub * STICKY + (sub - 1) * GAP
-    items.push({ kind: 'label', id: sid(`label:${key}:${col.key}`), parent: id, x, y: PAD - 6, w, text: col.label })
-    col.notes.forEach((note, i) => {
-      const row = i % MAX_ROWS
-      const subColumn = Math.floor(i / MAX_ROWS)
-      rowsMax = Math.max(rowsMax, row + 1)
-      refs.push(note.id)
-      items.push({
-        kind: 'sticky',
-        id: shapeIdFor.note(note.id),
-        parent: id,
-        x: x + subColumn * (STICKY + GAP),
-        y: PAD + LABEL_H + row * (STICKY + GAP),
-        note,
-        speaker: segById.get(note.segmentId)?.speaker,
-      })
+/** Mostly Arabic, Hebrew or Persian letters: the drawing reads right to left. */
+export function isRtl(texts: string[]) {
+  const all = texts.join(' ')
+  const rtl = all.match(/[\u0590-\u08FF\uFB1D-\uFDFF\uFE70-\uFEFF]/g)?.length ?? 0
+  const letters = all.match(/\p{L}/gu)?.length ?? 0
+  return letters > 0 && rtl / letters > 0.5
+}
+
+const clip = (text: string, max: number) => (text.length <= max ? text : `${text.slice(0, max - 1).replace(/\s+\S*$/, '')}…`)
+
+/** The agenda: a numbered card per topic with its gist, the one being discussed now in violet. */
+function agendaFrame(topics: Topic[], current: string | undefined, items: ItemPlan[]): FramePlan {
+  const id = sid('frame:agenda')
+  const perRow = Math.max(1, Math.floor((ROW_W - PAD * 2 + CARD.gap) / (CARD.w + CARD.gap)))
+  const columns = Math.min(perRow, topics.length)
+  const rows = Math.ceil(topics.length / perRow)
+  const rtl = isRtl(topics.map(t => `${t.title} ${t.gist}`))
+  topics.forEach((topic, i) => {
+    const col = i % perRow
+    const row = Math.floor(i / perRow)
+    const slot = rtl ? columns - 1 - col : col
+    const now = topic.id === current
+    items.push({
+      kind: 'geo',
+      id: shapeIdFor.topic(topic.id),
+      parent: id,
+      x: PAD + slot * (CARD.w + CARD.gap),
+      y: PAD + row * (CARD.h + CARD.gap),
+      w: CARD.w,
+      h: CARD.h,
+      geo: 'rectangle',
+      color: now ? 'violet' : 'black',
+      fill: now ? 'semi' : 'none',
+      dash: 'solid',
+      text: { lines: [{ text: `${i + 1}. ${topic.title}`, bold: true }, ...(topic.gist ? [{ text: clip(topic.gist, GIST_CHARS) }] : [])] },
+      ref: topic.id,
+      segmentIds: topic.segmentId ? [topic.segmentId] : [],
     })
-    x += w + (ci < columns.length - 1 ? COL_GAP : 0)
   })
   return {
-    key,
+    key: 'agenda',
     id,
-    name,
-    color,
+    name: 'Agenda',
+    color: 'black',
     x: 0,
     y: 0,
-    w: Math.max(x + PAD, 320),
-    h: PAD + LABEL_H + rowsMax * STICKY + (rowsMax - 1) * GAP + PAD,
-    target,
-    refs,
+    w: PAD * 2 + columns * CARD.w + (columns - 1) * CARD.gap,
+    h: PAD * 2 + rows * CARD.h + (rows - 1) * CARD.gap,
+    target: 'topic',
+    refs: topics.map(t => t.id),
+  }
+}
+
+/** Arrow labels that only repeat the arrow ("then", "ثم"): not worth drawing. */
+const EMPTY_LABELS = new Set(['then', 'next', 'and', 'after', 'afterwards', 'leads to', 'goes to', 'to', 'ثم', 'بعد', 'بعدها', 'بعد ذلك', 'و', 'ثم بعد ذلك'])
+export function edgeLabel(label: string | undefined) {
+  const clean = label?.trim().replace(/^[→>\-–—\s]+|[→>\-–—\s.]+$/g, '')
+  if (!clean || EMPTY_LABELS.has(clean.toLowerCase())) return undefined
+  return clean
+}
+
+/** One diagram in its own frame. Arabic diagrams flow right to left. */
+function diagramFrame(diagram: Diagram, items: ItemPlan[]): FramePlan {
+  const id = sid(`frame:diagram:${diagram.id}`)
+  const rtl = isRtl([diagram.title, ...diagram.nodes.map(n => `${n.label} ${n.detail ?? ''}`)])
+  const nodeId = (n: string) => shapeIdFor.node(diagram.id, n)
+  for (const node of diagram.nodes) {
+    const x = node.x ?? 0
+    items.push({
+      kind: 'geo',
+      id: nodeId(node.id),
+      parent: id,
+      x: PAD + (rtl ? diagram.width - x - DIAGRAM_NODE.w : x),
+      y: PAD + (node.y ?? 0),
+      w: DIAGRAM_NODE.w,
+      h: DIAGRAM_NODE.h,
+      ...nodeStyle(node),
+      text: { lines: [{ text: node.label, bold: true }, ...(node.detail ? [{ text: node.detail }] : [])] },
+      ref: node.id,
+      segmentIds: node.segmentIds,
+    })
+  }
+  for (const edge of diagram.edges) {
+    items.push({
+      kind: 'arrow',
+      id: sid(`edge:${diagram.id}:${edge.id}`),
+      parent: id,
+      from: nodeId(edge.from),
+      to: nodeId(edge.to),
+      label: edgeLabel(edge.label),
+      ref: edge.id,
+    })
+  }
+  return {
+    key: `diagram:${diagram.id}`,
+    id,
+    name: diagram.title || 'Diagram',
+    color: 'black',
+    x: 0,
+    y: 0,
+    w: diagram.width + PAD * 2,
+    h: diagram.height + PAD * 2,
+    target: 'diagram',
+    refs: [diagram.id, ...diagram.nodes.map(node => node.id)],
   }
 }
 
